@@ -1,0 +1,29 @@
+.pay-settings { max-width: 1024px; color: var(--text-1); font-size: 1rem; }
+.pay-settings .sub__title { font-size: 1.75rem; }
+.pay-settings .sub__plan h2 { font-size: 1.375rem; }
+.pay-settings .sub__subtitle, .pay-settings .sub__back { color: var(--text-2); }
+.pay-settings .sub__back { min-height: 48px; font-size: .875rem; }
+.pay-settings .sub__trial { display: grid; gap: 8px; background: var(--success-soft); border-color: var(--success); color: var(--text-1); }
+.pay-settings .sub__trial.is-ending { background: var(--warning-soft); border-color: var(--warning); }
+.pay-settings__panel { margin-block: 24px; max-width: 900px; min-width: 0; }
+.pay-settings__form { display: grid; gap: 12px; margin-top: 20px; font-size: 1rem; }
+.pay-settings__form input:not([type=radio]):not([type=checkbox]),
+.pay-settings__invitation input { width: 100%; min-height: 48px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text-1); font: inherit; }
+.pay-settings__form fieldset { display: grid; gap: 10px; border: 0; padding: 0; }
+.pay-settings__form fieldset label, .pay-settings__consent { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.pay-settings__form input:is([type=radio], [type=checkbox]) { flex-shrink: 0; width: 20px; height: 20px; }
+.pay-settings__actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.pay-settings .btn { min-height: 48px; white-space: normal; }
+.pay-settings :is(a, button, input):focus-visible,
+.pay-settings__form :is(a, button, input):focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.pay-settings__steps { padding-left: 24px; line-height: 1.8; }
+.pay-settings__invitation { display: grid; grid-template-columns: minmax(0, 1fr) 256px; gap: 24px; margin-block: 24px; }
+.pay-settings__invitation > div { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.pay-settings__invitation figure { margin: 0; align-self: start; text-align: center; }
+.pay-settings__invitation img { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 8px; }
+.pay-settings__invitation figcaption { margin-top: 12px; font-size: .875rem; }
+.pay-settings__note { display: flex; align-items: start; gap: 10px; line-height: 1.6; }
+.pay-settings__note svg { flex-shrink: 0; margin-top: 3px; }
+.pay-settings p { overflow-wrap: anywhere; }
+.pay-settings__error { color: var(--text-1); border-left: 3px solid var(--danger, #b42318); padding-left: 12px; }
+@media (max-width: 680px) { .pay-settings__invitation { grid-template-columns: minmax(0, 1fr); } }

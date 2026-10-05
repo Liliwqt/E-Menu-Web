@@ -109,7 +109,7 @@ def restore_snapshot(snapshot, current):
     links, stale Auth cleanup jobs or an older subscription over a current one.
     """
     import copy
-    from touchorders_core.api.lifecycle import prune_associations, purge_branch
+    from touchorders_core.api.lifecycle import prune_associations, purge_branch, purge_business_payments
     result = copy.deepcopy(snapshot)
     tombstones = copy.deepcopy(snapshot.get("deletionTombstones") or {})
     for company, records in (current.get("deletionTombstones") or {}).items():
@@ -126,6 +126,15 @@ def restore_snapshot(snapshot, current):
     for key in ("billingEntitlements", "lifecyclePaymentHolds", "subscriptionPaymentRefs"):
         if key in current:
             result[key] = copy.deepcopy(current[key])
+    # Provider authorization and invitation generations must never move backward.
+    # Retain current private configuration, not secrets/leases from an old backup.
+    for key in ("paymentMerchantConnections", "paymentSandboxConnections", "paymentConnectionIndex",
+                "paymentOnboardingEmails", "paymentAccountBindings", "paymentOnboardingEvents",
+                "paymentOnboardingJobs", "paymentOnboardingConfig"):
+        if key in current:
+            result[key] = copy.deepcopy(current[key])
+        else:
+            result.pop(key, None)
     for company, value in current.items():
         if not company.startswith("company-") or company not in result:
             continue
@@ -140,6 +149,8 @@ def restore_snapshot(snapshot, current):
     result["lifecycleMaintenance"] = {"enabled": True}
     # A second tombstone pass strips any entitlement copied from current above.
     for company, records in tombstones.items():
+        if "_business" in records:
+            purge_business_payments(result, company)
         for branch in records:
             ((result.get("billingEntitlements") or {}).get(company) or {}).pop(branch, None)
     return result

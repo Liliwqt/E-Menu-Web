@@ -6,13 +6,17 @@ import copy
 import hashlib
 import hmac
 import json
+import re
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
+from touchorders_core.api.paymongo_accounts import PayMongoAccounts, ProviderUnavailable, provider_id
+from touchorders_core.api.merchant_onboarding import MerchantOnboarding
 
 from touchorders_core.api.orders import (
     FirebaseOrderService,
@@ -36,31 +40,45 @@ class PayMongoCheckout:
     status: str = "awaiting_payment"
 
 
-class PayMongoClient:
+class PayMongoClient(PayMongoAccounts):
     """Small server-only PayMongo client. Secret keys never reach either client app."""
 
     def __init__(self, secret_key: str, base_url: str = "https://api.paymongo.com/v1") -> None:
-        self.secret_key = secret_key
-        self.base_url = base_url.rstrip("/")
+        self.secret_key = secret_key.strip()
+        if not self.secret_key.startswith(("sk_live_", "sk_test_")) or any(ord(c) < 33 for c in self.secret_key):
+            raise ValueError("Invalid PayMongo secret key format")
+        self.mode = "live" if self.secret_key.startswith("sk_live_") else "test"
+        self.base_url = base_url.strip().rstrip("/")
+        parsed = urlsplit(self.base_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.query or parsed.fragment:
+            raise ValueError("PayMongo API origin must be HTTPS")
+        self.api_origin = self.base_url.removesuffix("/v1")
 
-    def _request(self, method: str, path: str, *, account_id: str, payload: dict | None = None,
+    def _request(self, method: str, path: str, *, account_id: str | None = None, payload: dict | None = None,
                  idempotency_key: str | None = None) -> dict:
         body = json.dumps(payload).encode() if payload is not None else None
-        request = urllib.request.Request(self.base_url + path, data=body, method=method)
+        url = self.api_origin + path if path.startswith("/v2/") else self.base_url + path
+        request = urllib.request.Request(url, data=body, method=method)
         request.add_header("Authorization", "Basic " + base64.b64encode((self.secret_key + ":").encode()).decode())
         request.add_header("Accept", "application/json")
         request.add_header("Content-Type", "application/json")
-        request.add_header("Account-ID", account_id)
+        if account_id:
+            request.add_header("Account-ID", provider_id(account_id, "org_"))
         if idempotency_key:
             request.add_header("Idempotency-Key", idempotency_key)
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                return json.loads(response.read().decode())
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *args, **kwargs):
+                    return None
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=20) as response:
+                raw = response.read(2_000_001)
+                if len(raw) > 2_000_000:
+                    raise ProviderUnavailable()
+                return json.loads(raw.decode())
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode(errors="replace")[:500]
-            raise RuntimeError(f"PayMongo rejected the request ({exc.code}): {detail}") from exc
+            raise ProviderUnavailable(exc.code) from None
         except (OSError, ValueError) as exc:
-            raise RuntimeError("PayMongo is temporarily unavailable") from exc
+            raise ProviderUnavailable() from None
 
     def create_qr_checkout(self, *, account_id: str, order_id: str, amount_centavos: int,
                            description: str, expires_at: int, metadata: dict[str, str],
@@ -121,11 +139,18 @@ def verify_paymongo_signature(raw_body: bytes, signature: str, secret: str, *, n
 
 class FirebasePaymentService:
     def __init__(self, database, order_service: FirebaseOrderService, gateway: PayMongoClient | None,
-                 *, linked_accounts_enabled: bool = False) -> None:
+                 *, linked_accounts_enabled: bool = False, onboarding_enabled: bool = False,
+                 webhook_origin: str = "", parent_account_id: str = "", onboarding_webhook_secret: str = "",
+                 clock=None) -> None:
         self.db = database
         self.orders = order_service
         self.gateway = gateway
         self.linked_accounts_enabled = linked_accounts_enabled
+        self.onboarding = MerchantOnboarding(database, gateway, enabled=onboarding_enabled,
+            origin=webhook_origin, parent_id=parent_account_id, parent_secret=onboarding_webhook_secret, clock=clock)
+
+    def _connection(self, company):
+        return self.db.reference(f"{self.onboarding.root}/{company}").get() or {}
 
     def ready(self) -> bool:
         if self.gateway is None:
@@ -137,44 +162,31 @@ class FirebasePaymentService:
         return self.db.reference(f"{company}/companyProfile/ownerUids/{uid}").get() is True
 
     def merchant_status(self, *, uid: str, company: str, branch: str) -> dict:
-        validate_branch_id(company, branch)
-        if not self._is_owner(uid, company):
-            raise HTTPException(403, "Only the business owner can manage payment setup")
-        connection = self.db.reference(f"paymentMerchantConnections/{company}").get() or {}
-        ready = bool(self.gateway and self.linked_accounts_enabled and connection.get("status") == "ready"
-                     and connection.get("accountId"))
-        return {
-            "provider": "paymongo", "available": ready,
-            "status": connection.get("status", "not_connected"),
-            "linkedAccountsEnabled": self.linked_accounts_enabled,
-            "email": connection.get("email"), "updatedAt": connection.get("updatedAt"),
-            "message": None if ready else (
-                "QR Ph is unavailable until platform rollout is enabled and a verified linked PayMongo merchant is connected."
-            ),
-        }
+        status = self.onboarding.status(uid, company, branch, checkout_enabled=self.linked_accounts_enabled)
+        entitlement = self.db.reference(f"billingEntitlements/{company}/{branch}").get() or {}
+        active = (entitlement.get("plan") in {"basic", "starter", "premium"}
+                  and entitlement.get("subscriptionStatus") in {"active", "trialing"}
+                  and int(entitlement.get("periodEndAt") or 0) > int(time.time() * 1000))
+        if not active:
+            status.update(available=False, checkoutAvailable=False, checkoutBlockedReason="This branch requires an active subscription for ordering.")
+        return status
 
     def request_merchant_onboarding(self, *, uid: str, company: str, branch: str, email: str) -> dict:
-        validate_branch_id(company, branch)
-        if not self._is_owner(uid, company):
-            raise HTTPException(403, "Only the business owner can manage payment setup")
-        if not self.linked_accounts_enabled:
-            raise HTTPException(503, "Linked PayMongo merchant onboarding is not enabled for this platform rollout yet")
-        if self.gateway is None:
-            raise HTTPException(503, "PayMongo is not configured")
-        # PayMongo's public linked-account invitation API is not generally available yet.
-        # Record the owner request without inventing an undocumented provider call.
-        now = int(time.time() * 1000)
-        record = {"provider": "paymongo", "status": "onboarding_requested", "email": email,
-                  "requestedBy": uid, "createdAt": now, "updatedAt": now}
-        self.db.reference(f"paymentMerchantConnections/{company}").set(record)
+        self.onboarding.start(uid, company, branch, email)
         return self.merchant_status(uid=uid, company=company, branch=branch)
 
-    def _merchant(self, company: str) -> dict:
-        connection = self.db.reference(f"paymentMerchantConnections/{company}").get() or {}
+    def refresh_merchant(self, *, uid, company, branch, cancel=False):
+        self.onboarding.refresh(uid, company, branch, cancel=cancel)
+        return self.merchant_status(uid=uid, company=company, branch=branch)
+
+    def _merchant(self, company: str, *, recheck=False) -> dict:
+        connection = self._connection(company)
         if not self.gateway or not self.linked_accounts_enabled or connection.get("status") != "ready":
             raise HTTPException(503, "Verified QR Ph is not available for this business; use pay at counter")
         if not connection.get("accountId"):
             raise HTTPException(503, "The business payment account is incomplete")
+        if recheck:
+            self.onboarding.verify_checkout_connection(company, connection)
         return connection
 
     @staticmethod
@@ -186,7 +198,7 @@ class FirebasePaymentService:
         company, branch, order_id = body.companyId, body.branchId, str(body.orderId)
         validate_branch_id(company, branch)
         self.orders.check_external_access(uid, company, branch)
-        merchant = self._merchant(company)
+        merchant = self._merchant(company, recheck=True)
         path = f"{company}/branches/{branch}"
         fingerprint = self._request_fingerprint(body)
         now = int(time.time() * 1000)
@@ -246,7 +258,8 @@ class FirebasePaymentService:
             # Index before the network call so a process interruption cannot leave
             # reserved stock outside the background expiry sweep.
             self.db.reference(f"paymentReservationIndex/{order_id}").set(
-                {"companyId": company, "branchId": branch, "expiresAt": reservation["expiresAt"]})
+                {"companyId": company, "branchId": branch, "expiresAt": reservation["expiresAt"],
+                 "accountId": merchant["accountId"], "mode": self.onboarding.mode})
             checkout = self.gateway.create_qr_checkout(
                 account_id=merchant["accountId"], order_id=order_id,
                 amount_centavos=reservation["amountCentavos"],
@@ -264,7 +277,8 @@ class FirebasePaymentService:
         try:
             self.db.reference(f"{path}/paymentReservations/{order_id}").set(reservation)
             self.db.reference(f"paymentIntentIndex/{checkout.intent_id}").set(
-                {"companyId": company, "branchId": branch, "orderId": order_id})
+                {"companyId": company, "branchId": branch, "orderId": order_id,
+                 "accountId": merchant["accountId"], "mode": self.onboarding.mode})
             # QR payloads can authorize payment, so keep them outside branch-readable data.
             self.db.reference(f"paymentCheckoutSecrets/{order_id}").set(
                 {"companyId": company, "branchId": branch, "qrImage": checkout.qr_image,
@@ -405,11 +419,19 @@ class FirebasePaymentService:
         for order_id, entry in (self.db.reference("paymentReservationIndex").get() or {}).items():
             if not isinstance(entry, dict) or int(entry.get("expiresAt") or 0) > now:
                 continue
+            # Legacy reservations used the live connection root. Switching to a
+            # test key must never release stock for an unresolved live payment.
+            if entry.get("mode", "live") != self.onboarding.mode:
+                continue
             company, branch = entry["companyId"], entry["branchId"]
             reservation = self.db.reference(f"{company}/branches/{branch}/paymentReservations/{order_id}").get() or {}
             intent_id = reservation.get("providerIntentId")
-            merchant = self.db.reference(f"paymentMerchantConnections/{company}").get() or {}
-            if intent_id and self.gateway and merchant.get("accountId"):
+            merchant = self._connection(company)
+            if entry.get("accountId") and entry["accountId"] != merchant.get("accountId"):
+                continue
+            if intent_id:
+                if not self.gateway or not merchant.get("accountId"):
+                    continue  # Keep unresolved reservations until they can be verified.
                 state, payment_id = self._provider_state(
                     self.gateway.retrieve_intent(account_id=merchant["accountId"], intent_id=intent_id))
                 if state == "paid":
@@ -427,7 +449,7 @@ class FirebasePaymentService:
         existing = self.db.reference(f"paymentRefunds/{company}/{branch}/{order_id}").get() or {}
         if existing.get("status") in {"pending", "succeeded"}:
             return existing
-        merchant = self._merchant(company)
+        merchant = self._merchant(company, recheck=True)
         order_ref = self.db.reference(f"{company}/branches/{branch}/logs/{order_id}")
         order = order_ref.get() or {}
         if order.get("paymentMethod") != "QRPH" or order.get("paymentStatus") not in {"PAID_CONFIRMED", "REFUND_PENDING"}:
@@ -461,23 +483,54 @@ class FirebasePaymentService:
         return record
 
     def handle_webhook(self, *, connection_id: str, raw_body: bytes, signature: str) -> None:
-        company = self.db.reference(f"paymentConnectionIndex/{connection_id}").get()
-        if not company:
+        if not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{3,160}", connection_id):
             raise HTTPException(404, "Unknown payment connection")
-        connection = self.db.reference(f"paymentMerchantConnections/{company}").get() or {}
+        binding = self.db.reference(f"paymentConnectionIndex/{connection_id}").get()
+        # Legacy string indexes remain stored but need operator verification first.
+        if not isinstance(binding, dict) or binding.get("mode") != self.onboarding.mode:
+            raise HTTPException(404, "Unknown payment connection")
+        company = binding.get("companyId")
+        connection = self._connection(company)
+        if connection.get("connectionId") != connection_id or connection.get("accountId") != binding.get("accountId"):
+            raise HTTPException(401, "Payment connection does not match")
         secret = connection.get("webhookSecret")
         if not secret or not verify_paymongo_signature(raw_body, signature, secret):
             raise HTTPException(401, "Invalid webhook signature")
         event = json.loads(raw_body)
-        event_id = event.get("data", {}).get("id") or hashlib.sha256(raw_body).hexdigest()
-        event_ref = self.db.reference(f"paymentWebhookEvents/{event_id}")
+        attributes = event.get("data", {}).get("attributes", {})
+        if attributes.get("livemode") is not (binding["mode"] == "live"):
+            raise HTTPException(401, "Webhook mode does not match")
+        event_id = provider_id(event.get("data", {}).get("id"), "evt_")
+        event_ref = self.db.reference(f"paymentWebhookEvents/{connection_id}_{event_id}")
         if event_ref.get():
             return
-        attributes = event.get("data", {}).get("attributes", {})
         event_type = attributes.get("type")
         resource = attributes.get("data") or {}
         intent_id = (resource.get("attributes") or {}).get("payment_intent_id") or resource.get("id")
+        if not isinstance(intent_id, str) or not re.fullmatch(r"pi_[A-Za-z0-9_-]{1,128}", intent_id):
+            return  # Ignore unrelated events; never persist their customer payloads.
         index = self.db.reference(f"paymentIntentIndex/{intent_id}").get() or {}
+        if not index or event_type not in {"payment.paid", "payment.failed", "qrph.expired"}:
+            return
+        if index.get("companyId") == company and (not index.get("accountId") or not index.get("mode")):
+            # Existing reservations predate scoped indexes. Verify the provider
+            # intent through this child before accepting a legacy event.
+            if not self.gateway:
+                raise HTTPException(503, "Existing payment could not be verified")
+            data = self.gateway.retrieve_intent(account_id=binding["accountId"], intent_id=intent_id).get("data") or {}
+            provider_attributes = data.get("attributes") or {}
+            metadata = provider_attributes.get("metadata") or {}
+            if (data.get("id") != intent_id or provider_attributes.get("livemode") is not (binding["mode"] == "live")
+                    or any(metadata.get(k) != index.get(v) for k, v in {
+                        "company_id": "companyId", "branch_id": "branchId", "order_id": "orderId"}.items())):
+                raise HTTPException(403, "Existing payment does not belong to this connection")
+            index = {**index, "accountId": binding["accountId"], "mode": binding["mode"]}
+        if index and (index.get("companyId") != company or index.get("accountId") != binding["accountId"]
+                      or index.get("mode") != binding["mode"]):
+            raise HTTPException(403, "Payment event does not belong to this connection")
+        reported_account = resource.get("account_id") or (resource.get("attributes") or {}).get("account_id")
+        if reported_account and reported_account != binding["accountId"]:
+            raise HTTPException(403, "Payment event account does not match")
         if index and event_type in {"payment.paid", "payment.failed", "qrph.expired"}:
             if event_type == "payment.paid":
                 payment_id = resource.get("id")

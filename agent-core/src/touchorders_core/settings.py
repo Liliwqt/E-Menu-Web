@@ -147,6 +147,14 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices("PAYMONGO_LINKED_ACCOUNTS_ENABLED", "TOUCHORDERS_PAYMONGO_LINKED_ACCOUNTS_ENABLED"),
     )
+    paymongo_onboarding_enabled: bool = Field(default=False,
+        validation_alias=AliasChoices("PAYMONGO_ONBOARDING_ENABLED", "TOUCHORDERS_PAYMONGO_ONBOARDING_ENABLED"))
+    paymongo_parent_account_id: str = Field(default="",
+        validation_alias=AliasChoices("PAYMONGO_PARENT_ACCOUNT_ID", "TOUCHORDERS_PAYMONGO_PARENT_ACCOUNT_ID"))
+    paymongo_webhook_origin: str = Field(default="",
+        validation_alias=AliasChoices("PAYMONGO_WEBHOOK_ORIGIN", "TOUCHORDERS_PAYMONGO_WEBHOOK_ORIGIN"))
+    paymongo_onboarding_webhook_secret: SecretStr | None = Field(default=None,
+        validation_alias=AliasChoices("PAYMONGO_ONBOARDING_WEBHOOK_SECRET", "TOUCHORDERS_PAYMONGO_ONBOARDING_WEBHOOK_SECRET"))
     openai_base_url: str = Field(
         default="https://api.openai.com/v1",
         validation_alias=AliasChoices("OPENAI_BASE_URL", "TOUCHORDERS_OPENAI_BASE_URL"),

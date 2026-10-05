@@ -1,104 +1,209 @@
-import { useEffect, useState } from 'react';
-import { ChevronLeft, CircleCheck, ShieldCheck } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ExternalLink, ShieldCheck } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import QRCode from 'qrcode';
 import { useAuth } from '../context/AuthContext';
 import { useBranchData } from '../context/BranchDataContext';
-import { loadMerchantStatus, refundQrOrder, requestMerchantOnboarding } from '../lib/paymentApi';
+import Modal from '../components/ui/Modal';
+import { loadMerchantStatus, refundQrOrder, requestMerchantOnboarding, refreshMerchantConnection,
+  cancelMerchantInvitation, reauthenticatePaymentSetup } from '../lib/paymentApi';
+import { validMerchantInvitation, MERCHANT_LABELS } from '../lib/merchantInvitation';
 import '../styles/subscription.css';
+import '../styles/paymentSettings.css';
 
 export default function PaymentSettingsPage() {
   const navigate = useNavigate();
   const { user, workspace } = useAuth();
   const { branchId } = useBranchData();
+  const companyId = workspace?.companyId;
+  const scope = `${user?.uid}/${companyId}/${branchId}`;
+  const session = useRef(null);
+  const pending = useRef(false);
+  const sequence = useRef(0);
+  const [viewScope, setViewScope] = useState(scope);
   const [status, setStatus] = useState(null);
   const [email, setEmail] = useState(user?.email || '');
-  const [state, setState] = useState('loading');
+  const [accountKind, setAccountKind] = useState('new');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [action, setAction] = useState(null);
+  const [password, setPassword] = useState('');
+  const [consent, setConsent] = useState(false);
   const [refundOrderId, setRefundOrderId] = useState('');
+  const [qr, setQr] = useState('');
+  const [qrError, setQrError] = useState('');
+  const linkInput = useRef(null);
+  const invitation = validMerchantInvitation(status?.invitationUrl);
 
-  async function load() {
-    setState('loading'); setMessage('');
+  useEffect(() => {
+    const ticket = { scope, controller: new AbortController() };
+    session.current = ticket; pending.current = false; sequence.current++;
+    setViewScope(scope); setStatus(null); setEmail(user?.email || ''); setAccountKind('new');
+    setLoading(true); setBusy(false); setMessage(''); setError(''); setAction(null);
+    setPassword(''); setConsent(false); setRefundOrderId(''); setQr(''); setQrError('');
+    let timer;
+    async function poll() {
+      if (document.visibilityState !== 'visible' || !user?.uid || !companyId || !branchId || pending.current) return;
+      const requestId = ++sequence.current;
+      try {
+        const next = await loadMerchantStatus(companyId, branchId, { signal: ticket.controller.signal });
+        if (session.current === ticket && requestId === sequence.current) {
+          setStatus(next);
+          if (!ticket.loaded) { ticket.loaded = true; if (next.email) setEmail(next.email); }
+        }
+      } catch (err) {
+        if (session.current === ticket && err.name !== 'AbortError' && requestId === sequence.current) setError(err.message);
+      } finally { if (session.current === ticket) setLoading(false); }
+    }
+    const visibility = () => { if (document.visibilityState === 'visible') poll(); };
+    poll(); timer = setInterval(poll, 15000);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      clearInterval(timer); document.removeEventListener('visibilitychange', visibility);
+      ticket.controller.abort(); if (session.current === ticket) session.current = null;
+    };
+  }, [scope]);
+
+  useEffect(() => {
+    let current = true; setQr(''); setQrError('');
+    if (invitation) QRCode.toDataURL(invitation, { width: 256, margin: 4, errorCorrectionLevel: 'M' })
+      .then(value => { if (current) setQr(value); })
+      .catch(() => { if (current) setQrError('QR unavailable. Continue on PayMongo or copy the invitation link.'); });
+    return () => { current = false; };
+  }, [invitation, scope]);
+
+  async function run(kind) {
+    if (pending.current || session.current?.scope !== scope) return;
+    const ticket = session.current;
+    const requestId = ++sequence.current;
+    pending.current = true; setBusy(true); setError(''); setMessage('');
     try {
-      setStatus(await loadMerchantStatus(workspace.companyId, branchId));
-      setState('ready');
-    } catch (error) {
-      setMessage(error.message); setState('error');
+      if (kind === 'connect' || kind === 'cancel') await reauthenticatePaymentSetup(password);
+      if (session.current !== ticket) return;
+      let next;
+      const options = { signal: ticket.controller.signal };
+      if (kind === 'connect') next = await requestMerchantOnboarding({ companyId, branchId, email: email.trim() }, options);
+      else if (kind === 'cancel') next = await cancelMerchantInvitation(companyId, branchId, options);
+      else if (kind === 'refund') {
+        const result = await refundQrOrder({ companyId, branchId, orderId: refundOrderId.trim() });
+        if (session.current !== ticket) return;
+        setMessage(result.status === 'succeeded' ? 'Refund confirmed by PayMongo.' : 'Refund submitted to PayMongo and is pending.');
+        setRefundOrderId('');
+      } else next = status && status.status !== 'not_connected'
+        ? await refreshMerchantConnection(companyId, branchId, options)
+        : await loadMerchantStatus(companyId, branchId, options);
+      if (session.current !== ticket || requestId !== sequence.current) return;
+      if (next) setStatus(next);
+      setAction(null); setPassword(''); setConsent(false);
+    } catch (err) {
+      if (session.current === ticket && err.name !== 'AbortError') setError(err.message);
+    } finally {
+      if (session.current === ticket) { pending.current = false; setBusy(false); setLoading(false); }
     }
   }
-  useEffect(() => { load(); }, [workspace.companyId, branchId]);
 
-  async function connect(event) {
-    event.preventDefault(); setState('saving'); setMessage('');
+  async function copyLink() {
+    const ticket = session.current;
     try {
-      setStatus(await requestMerchantOnboarding({ companyId: workspace.companyId, branchId, email: email.trim() }));
-      setMessage('Onboarding request recorded. Complete PayMongo verification before QR Ph can be enabled.');
-      setState('ready');
-    } catch (error) {
-      setMessage(error.message); setState('error');
+      if (!navigator.clipboard?.writeText) throw new Error();
+      await navigator.clipboard.writeText(invitation);
+      if (session.current === ticket) setMessage('Invitation link copied. Share it only with the merchant being invited.');
+    } catch {
+      if (session.current === ticket) {
+        linkInput.current?.focus(); linkInput.current?.select();
+        setMessage('Select and copy the invitation link below.');
+      }
     }
   }
 
-  async function refund(event) {
-    event.preventDefault(); setState('saving'); setMessage('');
-    try {
-      const result = await refundQrOrder({ companyId: workspace.companyId, branchId, orderId: refundOrderId.trim() });
-      setMessage(result.status === 'succeeded' ? 'Refund confirmed by PayMongo.' : 'Refund submitted to PayMongo and is pending.');
-      setRefundOrderId(''); setState('ready');
-    } catch (error) { setMessage(error.message); setState('error'); }
-  }
-
-  const ready = status?.available === true;
-  return <div className="sub">
+  if (viewScope !== scope || !user?.uid || !companyId || !branchId) return <p role="status">Loading payment setup…</p>;
+  const connected = status?.connected === true;
+  const checkout = status?.checkoutAvailable === true;
+  const openDialog = kind => { setAction(kind); setPassword(''); setConsent(false); setError(''); };
+  return <div className="sub pay-settings">
     <header className="sub__header">
       <button type="button" className="sub__back" onClick={() => navigate(`/home/${branchId}`)}>
-        <ChevronLeft size={18} /> Back to dashboard
+        <ChevronLeft size={18} aria-hidden="true" /> Back to dashboard
       </button>
       <div><h1 className="sub__title">Customer payments</h1>
-        <p className="sub__subtitle">Connect this business to receive order-specific QR Ph payments directly.</p></div>
+        <p className="sub__subtitle">One PayMongo merchant connection serves all branches of this business.</p></div>
     </header>
-
-    <div className={`sub__trial ${ready ? '' : 'is-ending'}`} role="status">
-      <strong>{ready ? 'Verified QR Ph ready' : 'QR Ph remains disabled'}</strong>
-      {' · '}{status?.message || (state === 'loading' ? 'Checking PayMongo connection…' : 'A verified linked merchant account is required.')}
+    <div className={`sub__trial ${checkout ? '' : 'is-ending'}`} role="status" aria-live="polite">
+      <strong>{checkout ? 'Live QR Ph checkout enabled' : 'Live QR Ph checkout disabled'}</strong>
+      <span>{connected ? ' Your merchant is connected.' : ' A verified merchant connection is required.'}
+        {status?.mode === 'test' && ' This is a test connection.'}</span>
+      {status?.checkoutBlockedReason && <p>{status.checkoutBlockedReason}</p>}
     </div>
-
-    <section className="sub__plan" style={{ maxWidth: 720 }}>
-      <header><h2>PayMongo merchant account</h2>
-        <p className="sub__subtitle">Status: <strong>{status?.status || state}</strong></p></header>
-      <ul className="sub__planFeatures">
-        <li><ShieldCheck size={16} /> Payments are priced and verified by the server.</li>
-        <li><CircleCheck size={16} /> Each QR has an exact amount, one use, and a five-minute expiry.</li>
-        <li><CircleCheck size={16} /> GCash and other QR Ph-compatible apps can scan it.</li>
-      </ul>
-      {!ready && <form onSubmit={connect} style={{ display: 'grid', gap: 12, marginTop: 20 }}>
-        <label htmlFor="merchant-email">Business email</label>
-        <input id="merchant-email" className="input" type="email" value={email}
-          onChange={(event) => setEmail(event.target.value)} required disabled={state === 'saving'} />
-        <button className="btn btn--primary" type="submit"
-          disabled={!status?.linkedAccountsEnabled || state === 'saving'}>
-          {state === 'saving' ? 'Starting…' : 'Connect PayMongo'}
-        </button>
-        {!status?.linkedAccountsEnabled && <p className="sub__subtitle">
-          Self-service linking is locked until the platform rollout is enabled and this business has a verified linked PayMongo account.
-          Pay at Counter remains available.
-        </p>}
+    <section className="sub__plan pay-settings__panel" aria-labelledby="merchant-heading" aria-busy={loading || busy}>
+      <h2 id="merchant-heading">PayMongo merchant account</h2>
+      <p role="status" aria-live="polite"><strong>{loading ? 'Checking connection…' : MERCHANT_LABELS[status?.status] || 'Not connected'}</strong></p>
+      <p className="sub__subtitle">{status?.message}</p>
+      {!connected && <ol className="pay-settings__steps">
+        <li>Create your merchant invitation.</li>
+        <li>Continue on PayMongo to finish signup and verification.</li>
+        <li>E-Menu verifies the connection and configures payment notifications.</li>
+      </ol>}
+      {invitation && <div className="pay-settings__invitation">
+        <div>
+          <p>Invited email: <strong>{status.email}</strong></p>
+          <p>Sign up with this exact email. PayMongo checks identity and business information in your browser.</p>
+          <a className="btn btn--primary" href={invitation} rel="noreferrer" referrerPolicy="no-referrer">
+            Continue on PayMongo <ExternalLink size={16} aria-hidden="true" />
+          </a>
+          <button type="button" className="btn btn--secondary" onClick={copyLink}>Copy invitation link</button>
+          <label htmlFor="invitation-link">Invitation link</label>
+          <input id="invitation-link" ref={linkInput} readOnly value={invitation} onFocus={e => e.target.select()} />
+          <p className="sub__subtitle">Use Continue on this phone, or scan the invitation on another device. Keep this link private.</p>
+        </div>
+        <figure>{qr && <img src={qr} width="256" height="256" alt="PayMongo merchant signup invitation. The same link is available with Continue on PayMongo." />}
+          <figcaption>{qrError || 'Merchant signup invitation · not a payment QR'}</figcaption>
+        </figure>
+      </div>}
+      {!connected && !invitation && status?.canStart && <form className="pay-settings__form" onSubmit={e => { e.preventDefault(); openDialog('connect'); }}>
+        <fieldset disabled={busy || loading}>
+          <legend>Do you already have a PayMongo account?</legend>
+          <label><input type="radio" name="merchant-kind" value="new" checked={accountKind === 'new'} onChange={() => setAccountKind('new')} /> No, create a merchant invitation</label>
+          <label><input type="radio" name="merchant-kind" value="existing" checked={accountKind === 'existing'} onChange={() => setAccountKind('existing')} /> Yes, connect an existing account</label>
+        </fieldset>
+        {accountKind === 'new' ? <>
+          <label htmlFor="merchant-email">Merchant email</label>
+          <input id="merchant-email" type="email" maxLength={160} value={email} onChange={e => setEmail(e.target.value)} required disabled={busy || loading} />
+          <button className="btn btn--primary" type="submit" disabled={!status.onboardingAvailable || busy || loading}>Connect PayMongo</button>
+        </> : <p>Existing accounts need operator-assisted linking. <Link to="/contact">Contact Touch support</Link> with your business and PayMongo email. Do not send passwords, API keys or identity documents. Do not create a duplicate account.</p>}
       </form>}
-      {message && <p className="sub__subtitle" role={state === 'error' ? 'alert' : 'status'}>{message}</p>}
-      {state === 'error' && <button className="btn btn--secondary" type="button" onClick={load}>Retry</button>}
+      {!status?.onboardingAvailable && !loading && !connected && <p>Automatic setup is not available yet. Check status to retry when setup is enabled.</p>}
+      <div className="pay-settings__actions">
+        <button className="btn btn--secondary" type="button" disabled={busy || loading} onClick={() => run('refresh')}>{busy ? 'Working…' : 'Check status'}</button>
+        {status?.canCancel && <button className="btn btn--secondary" type="button" disabled={busy} onClick={() => openDialog('cancel')}>Cancel invitation</button>}
+      </div>
+      {message && <p role="status" aria-live="polite">{message}</p>}
+      {error && !action && <p className="pay-settings__error" role="alert">{error}</p>}
     </section>
-    {ready && <section className="sub__plan" style={{ maxWidth: 720, marginTop: 20 }}>
-      <header><h2>Refund a confirmed QR Ph order</h2></header>
-      <form onSubmit={refund} style={{ display: 'grid', gap: 12 }}>
+    <p className="pay-settings__note"><ShieldCheck size={18} aria-hidden="true" /> Payment amounts and settlement status are checked by the server. A signup invitation does not confirm a customer payment.</p>
+    {checkout && <section className="sub__plan pay-settings__panel" aria-labelledby="refund-heading">
+      <h2 id="refund-heading">Refund a confirmed QR Ph order</h2>
+      <form className="pay-settings__form" onSubmit={e => { e.preventDefault(); run('refund'); }}>
         <label htmlFor="refund-order-id">Order ID</label>
-        <input id="refund-order-id" className="input" value={refundOrderId}
-          onChange={(event) => setRefundOrderId(event.target.value)} required
-          pattern="[0-9a-fA-F-]{36}" placeholder="Full order UUID" disabled={state === 'saving'} />
-        <button className="btn btn--secondary" type="submit" disabled={state === 'saving'}>
-          Submit full refund
-        </button>
+        <input id="refund-order-id" value={refundOrderId} onChange={e => setRefundOrderId(e.target.value)} required pattern="[0-9a-fA-F-]{36}" placeholder="Full order UUID" disabled={busy} />
+        <button className="btn btn--secondary" type="submit" disabled={busy}>Submit full refund</button>
       </form>
-      <p className="sub__subtitle">Only the owner can submit a full refund. Check the order in PayMongo before retrying an unclear result.</p>
+      <p className="sub__subtitle">Only the owner can request a full refund. Check the order in PayMongo before retrying an unclear result.</p>
     </section>}
-    <p className="sub__subtitle">PayMongo processing fees are deducted by PayMongo from the merchant settlement. TouchOrders does not alter menu prices or claim that a payment succeeded before provider confirmation.</p>
+    {action && <Modal open title={action === 'connect' ? 'Confirm merchant invitation' : 'Cancel pending invitation'} onClose={() => { if (!busy) { setAction(null); setPassword(''); setError(''); } }}>
+      <form className="pay-settings__form" onSubmit={e => { e.preventDefault(); run(action); }}>
+        {action === 'connect' ? <>
+          <p>Invite <strong>{email.trim()}</strong> for all branches of this business.</p>
+          <p>E-Menu requests permission to create, view and refund payments it creates, and manage payment webhooks. Webhook access can include events from other merchant transactions; E-Menu discards events that do not match its own orders. It does not request wallet, transfer, payout or account ownership access.</p>
+          <label className="pay-settings__consent"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} required disabled={busy} /> I confirm this merchant email and the requested permissions.</label>
+        </> : <p>Cancel the invitation for <strong>{status?.email}</strong>. This does not cancel a subscription, close your business, or refund orders. If PayMongo has already accepted it, the connection will be checked instead.</p>}
+        <label htmlFor="payment-password">Confirm your password</label>
+        <input id="payment-password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
+        {error && <p className="pay-settings__error" role="alert">{error}</p>}
+        <button type="submit" className="btn btn--primary" disabled={busy || !password || (action === 'connect' && !consent)}>{busy ? 'Working…' : action === 'connect' ? 'Create invitation' : 'Confirm cancellation'}</button>
+        <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => { setAction(null); setPassword(''); setError(''); }}>Keep current setup</button>
+      </form>
+    </Modal>}
   </div>;
 }

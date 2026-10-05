@@ -1,49 +1,36 @@
-"""Operator merchant configuration keeps webhook secrets server-side."""
-from __future__ import annotations
-
+"""Operator linking shares the verified automatic connection service."""
+import copy
 import importlib.util
 from pathlib import Path
-
 import pytest
+from tests.unit.test_merchant_onboarding import fixture, EMAIL, SECRET
+from tests.unit.test_payments import COMPANY
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "configure_paymongo_merchant.py"
-spec = importlib.util.spec_from_file_location("configure_paymongo_merchant", SCRIPT)
-module = importlib.util.module_from_spec(spec)
-assert spec.loader
-spec.loader.exec_module(module)
+SCRIPT=Path(__file__).resolve().parents[2]/'scripts'/'configure_paymongo_merchant.py'
+spec=importlib.util.spec_from_file_location('configure_paymongo_merchant',SCRIPT)
+module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
 
+def test_configure_verifies_permissions_and_generates_hook_without_printing_secret():
+    db,gateway,_,_=fixture()
+    result=module.configure_merchant(db,gateway=gateway,company=COMPANY,account_id='org_child',email=EMAIL,
+        operator='fixture-operator',origin='https://backend.example.test',parent_id='org_parent',parent_secret=SECRET)
+    assert result=={'companyId':COMPANY,'status':'ready','mode':'live','checkoutEnabled':False}
+    connection=db.data['paymentMerchantConnections'][COMPANY]
+    assert connection['webhookSecret']=='whsec_child_fixture_value'
+    assert db.data['paymentConnectionIndex'][connection['connectionId']]['accountId']=='org_child'
+    assert not gateway.invites
 
-class Reference:
-    def __init__(self, db, path): self.db, self.path = db, path
-    def get(self): return self.db.values.get(self.path)
-    def update(self, changes): self.db.changes.update(changes)
+@pytest.mark.parametrize('company',['../unsafe','company-demo/path'])
+def test_configure_rejects_invalid_company(company):
+    db,gateway,_,_=fixture(); before=copy.deepcopy(db.data)
+    with pytest.raises(ValueError):
+        module.configure_merchant(db,gateway=gateway,company=company,account_id='org_child',email=EMAIL,
+            operator='fixture-operator',origin='https://backend.example.test',parent_id='org_parent',parent_secret=SECRET)
+    assert db.data==before
 
-
-class Database:
-    def __init__(self):
-        self.values = {"company-demo/companyProfile": {"ownerUids": {"owner": True}}}
-        self.changes = {}
-    def reference(self, path=""): return Reference(self, path)
-
-
-def test_configure_merchant_writes_connection_and_returns_no_secret():
-    db = Database()
-    result = module.configure_merchant(
-        db, company="company-demo", account_id="org_demo",
-        webhook_secret="whsec_very_secret_value", email="owner@example.com",
-        operator="operator@example.com", connection_id="public-hook-id",
-    )
-    record = db.changes["paymentMerchantConnections/company-demo"]
-    assert record["webhookSecret"] == "whsec_very_secret_value"
-    assert db.changes["paymentConnectionIndex/public-hook-id"] == "company-demo"
-    assert "secret" not in result and result["webhookPath"].endswith("/public-hook-id")
-
-
-def test_configure_merchant_rejects_missing_company_owner():
-    db = Database(); db.values.clear()
-    with pytest.raises(ValueError, match="owner"):
-        module.configure_merchant(
-            db, company="company-demo", account_id="org_demo",
-            webhook_secret="whsec_very_secret_value", email="owner@example.com",
-            operator="operator@example.com",
-        )
+def test_operator_cannot_mark_unverified_merchant_ready():
+    db,gateway,_,_=fixture(); gateway.permissions['refund']={}
+    with pytest.raises(ValueError):
+        module.configure_merchant(db,gateway=gateway,company=COMPANY,account_id='org_child',email=EMAIL,
+            operator='fixture-operator',origin='https://backend.example.test',parent_id='org_parent',parent_secret=SECRET)
+    assert db.data['paymentMerchantConnections'][COMPANY]['status']=='unavailable' and not gateway.hooks

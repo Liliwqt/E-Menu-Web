@@ -129,6 +129,21 @@ def prune_associations(root, company, branch):
             root.setdefault("lifecycleAuthCleanup", {})[uid] = {"state": "pending", "companyId": company}
 
 
+def purge_business_payments(root, company):
+    for key in ("paymentMerchantConnections", "paymentSandboxConnections"):
+        (root.get(key) or {}).pop(company, None)
+    for key, record in list((root.get("paymentConnectionIndex") or {}).items()):
+        if record == company or (isinstance(record, dict) and record.get("companyId") == company):
+            root["paymentConnectionIndex"].pop(key, None)
+    for key in ("paymentOnboardingEmails", "paymentAccountBindings", "paymentOnboardingEvents"):
+        for records in (root.get(key) or {}).values():
+            for index, record in list(records.items()):
+                if record.get("companyId") == company:
+                    records.pop(index, None)
+    for records in (root.get("paymentOnboardingJobs") or {}).values():
+        records.pop(company, None)
+
+
 def purge_branch(root, company, branch, now, operator):
     """Called only inside a transaction after locking and reservation reconciliation."""
     business = root.get(company) or {}
@@ -165,15 +180,17 @@ def purge_branch(root, company, branch, now, operator):
             record.update(expiresAt=0, revokedAt=now)
     ((root.get("aiControls") or {}).get("branches") or {}).pop(f"{company}_{branch}",None)
     business["branches"].pop(branch, None)
+    if business.get("branches"):
+        for jobs in (root.get("paymentOnboardingJobs") or {}).values():
+            job = jobs.get(company) or {}
+            if job.get("branchId") == branch:
+                job.update(branchId=next(iter(business["branches"])), nextAt=now)
     for key in PRIVATE_ROOTS:
         ((root.get(key) or {}).get(company) or {}).pop(branch, None)
     root.setdefault("deletionTombstones", {}).setdefault(company, {})[branch] = {"deletedAt": now}
     prune_associations(root, company, branch)
     if not business.get("branches"):
-        (root.get("paymentMerchantConnections") or {}).pop(company, None)
-        for key, record in list((root.get("paymentConnectionIndex") or {}).items()):
-            if record == company:
-                root["paymentConnectionIndex"].pop(key, None)
+        purge_business_payments(root, company)
         root.pop(company, None)
         root.setdefault("deletionTombstones", {}).setdefault(company, {})["_business"] = {"deletedAt": now}
 

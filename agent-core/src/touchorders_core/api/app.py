@@ -72,12 +72,13 @@ def create_app(
 
             async def sweep() -> None:
                 while True:
-                    try:
-                        await run_in_threadpool(payment_service.sweep_expired)
-                    except Exception as exc:
-                        logger.warning(
-                            "payment_reservation_sweep_failed", error=str(exc)
-                        )
+                    for operation in (payment_service.sweep_expired, payment_service.onboarding.sweep):
+                        try:
+                            await run_in_threadpool(operation)
+                        except Exception as exc:
+                            logger.warning(
+                                "payment_reconciliation_failed", category=type(exc).__name__
+                            )
                     await asyncio.sleep(30)
 
             app.state.payment_sweeper_task = asyncio.create_task(sweep())

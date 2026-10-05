@@ -84,6 +84,11 @@ def build_app(settings: Settings | None = None):
         payment_service = FirebasePaymentService(
             db, order_service, paymongo,
             linked_accounts_enabled=settings.paymongo_linked_accounts_enabled,
+            onboarding_enabled=settings.paymongo_onboarding_enabled,
+            parent_account_id=settings.paymongo_parent_account_id,
+            webhook_origin=settings.paymongo_webhook_origin,
+            onboarding_webhook_secret=(settings.paymongo_onboarding_webhook_secret.get_secret_value()
+                                       if settings.paymongo_onboarding_webhook_secret else ""),
         )
     else:
         logger.warning("billing_database_unconfigured", detail="AI requests disabled until FIREBASE_DATABASE_URL is set")

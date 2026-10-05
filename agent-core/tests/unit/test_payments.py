@@ -20,11 +20,15 @@ class MemoryReference:
     def set(self,value):
         with self.database.lock:
             cursor=self.database.data; segments=list(filter(None,self.path.split("/")))
+            if not segments:
+                self.database.data=copy.deepcopy(value); return
             for segment in segments[:-1]: cursor=cursor.setdefault(segment,{})
             cursor[segments[-1]]=copy.deepcopy(value)
     def transaction(self,update):
         with self.database.lock:
             changed=update(self.get()); cursor=self.database.data; segments=list(filter(None,self.path.split("/")))
+            if not segments:
+                self.database.data=copy.deepcopy(changed); return changed
             for segment in segments[:-1]: cursor=cursor.setdefault(segment,{})
             cursor[segments[-1]]=copy.deepcopy(changed); return changed
 
@@ -34,14 +38,16 @@ class MemoryDatabase:
         self.data={
           "kioskEnrollments":{UID:{"companyId":COMPANY,"branchId":BRANCH,"isActive":True}},
           "billingEntitlements":{COMPANY:{BRANCH:{"plan":"basic","subscriptionStatus":"active","periodEndAt":int(time.time()*1000)+60000}}},
-          "paymentMerchantConnections":{COMPANY:{"status":"ready","accountId":"acct_child","webhookSecret":"whsec_test"}},
+          "paymentMerchantConnections":{COMPANY:{"status":"ready","accountId":"org_child","mode":"live",
+              "verifiedAt":1,"relationshipId":"mr_demo","webhookSecret":"whsec_test"}},
           COMPANY:{"companyProfile":{"ownerUids":{OWNER:True}},"branches":{BRANCH:{
             "kiosks":{UID:{"isActive":True}},
             "categories":{"Drinks":{"coffee":{"name":"Coffee","price":100,"available":True,"sizes":{"Medium":{"priceModifier":10}}}}},
             "inventory":{"Drinks":{"coffee":{"sizes":{"Medium":{"stock":2,"currentStock":2}}}}},"logs":{}}}}}
-    def reference(self,path): return MemoryReference(self,path)
+    def reference(self,path=""): return MemoryReference(self,path)
 
 class FakeGateway:
+    mode="live"
     def __init__(self): self.state="awaiting_payment"; self.raise_on_create=False; self.creates=0; self.refund_state="succeeded"
     def create_qr_checkout(self,**kwargs):
         self.creates+=1
@@ -52,6 +58,8 @@ class FakeGateway:
         return {"data":{"attributes":{"status":self.state,"payments":payments}}}
     def create_refund(self,**kwargs):
         return {"data":{"id":"ref_test","attributes":{"status":self.refund_state}}}
+    def verify_merchant(self,**kwargs):
+        return {"activation":"activated","relationshipId":"mr_demo"}
 
 def request(order_id=None):
     return QrCheckoutRequest(companyId=COMPANY,branchId=BRANCH,orderId=order_id or uuid4(),customerName="Guest",expectedTotal=110,
@@ -60,7 +68,7 @@ def branch(db): return db.data[COMPANY]["branches"][BRANCH]
 def stock(db): return branch(db)["inventory"]["Drinks"]["coffee"]["sizes"]["Medium"]["stock"]
 def service():
     db=MemoryDatabase(); gateway=FakeGateway()
-    return db,gateway,FirebasePaymentService(db,FirebaseOrderService(db),gateway,linked_accounts_enabled=True)
+    return db,gateway,FirebasePaymentService(db,FirebaseOrderService(db),gateway,linked_accounts_enabled=True,parent_account_id="org_parent")
 
 def test_paymongo_qr_contract_uses_client_key_and_payment_method_expiry():
     gateway=PayMongoClient("sk_test_parent")
@@ -192,3 +200,43 @@ def test_background_sweep_reconciles_provider_before_releasing_expired_stock():
     assert payments.sweep_expired()==1
     assert branch(db)["logs"][str(body.orderId)]["paymentStatus"]=="PAID_CONFIRMED"
     assert stock(db)==1
+
+
+@pytest.mark.parametrize('unavailable', ['test-mode', 'missing-gateway', 'missing-connection', 'other-account'])
+def test_existing_reservations_remain_pending_without_matching_provider(unavailable):
+    db, gateway, payments = service(); body = request()
+    payments.start_checkout(uid=UID, body=body)
+    db.data['paymentReservationIndex'][str(body.orderId)]['expiresAt'] = 0
+    if unavailable == 'test-mode':
+        payments.onboarding.mode = 'test'; payments.onboarding.root = 'paymentSandboxConnections'
+    elif unavailable == 'missing-gateway': payments.gateway = None
+    elif unavailable == 'missing-connection': db.data['paymentMerchantConnections'].clear()
+    else: db.data['paymentMerchantConnections'][COMPANY]['accountId'] = 'org_other'
+    before = copy.deepcopy(db.data)
+    assert payments.sweep_expired() == 0
+    assert db.data == before and stock(db) == 1
+
+
+@pytest.mark.parametrize('metadata_matches', [True, False])
+def test_verified_legacy_event_requires_provider_intent_scope(metadata_matches):
+    db, gateway, payments = service(); body = request()
+    payments.start_checkout(uid=UID, body=body)
+    connection = db.data['paymentMerchantConnections'][COMPANY]
+    connection['connectionId'] = 'opaque-hook'
+    db.data['paymentConnectionIndex'] = {'opaque-hook': {'companyId': COMPANY, 'accountId': 'org_child', 'mode': 'live'}}
+    index = db.data['paymentIntentIndex']['pi_test']
+    index.pop('mode'); index.pop('accountId')
+    gateway.retrieve_intent = lambda **kwargs: {'data': {'id': 'pi_test', 'attributes': {'livemode': True,
+        'metadata': {'company_id': COMPANY if metadata_matches else 'company-other', 'branch_id': BRANCH, 'order_id': str(body.orderId)}}}}
+    raw = json.dumps({'data': {'id': 'evt_legacy', 'attributes': {'type': 'payment.paid', 'livemode': True,
+        'data': {'id': 'pay_test', 'attributes': {'payment_intent_id': 'pi_test'}}}}}).encode()
+    stamp = str(int(time.time()))
+    signature = f't={stamp},li=' + hmac.new(connection['webhookSecret'].encode(), stamp.encode()+b'.'+raw, hashlib.sha256).hexdigest()
+    before = copy.deepcopy(db.data)
+    if metadata_matches:
+        payments.handle_webhook(connection_id='opaque-hook', raw_body=raw, signature=signature)
+        assert branch(db)['logs'][str(body.orderId)]['paymentStatus'] == 'PAID_CONFIRMED'
+        assert stock(db) == 1
+    else:
+        with pytest.raises(HTTPException): payments.handle_webhook(connection_id='opaque-hook', raw_body=raw, signature=signature)
+        assert db.data == before

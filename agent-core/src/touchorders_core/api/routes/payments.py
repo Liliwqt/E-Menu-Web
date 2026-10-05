@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from uuid import UUID
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from touchorders_core.api.auth import IdentityError, VerifiedIdentity
 from touchorders_core.api.routes.ai import get_verifier
 from touchorders_core.api.routes.orders import OrderItem
+from touchorders_core.api.routes.lifecycle import recent
 
 router = APIRouter(prefix="/api/payments", tags=["payments"])
 
@@ -31,10 +33,17 @@ class QrCheckoutRequest(BaseModel):
         return value
 
 
-class MerchantOnboardingRequest(BaseModel):
+class MerchantScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    companyId: str
-    branchId: str
+    companyId: str = Field(pattern=r"^company-[a-z0-9-]+$", max_length=120)
+    branchId: str = Field(pattern=r"^branch-[a-z0-9-]+$", max_length=120)
+
+
+class MerchantConfirmation(MerchantScope):
+    confirm: Literal[True]
+
+
+class MerchantOnboardingRequest(MerchantConfirmation):
     email: str = Field(min_length=3, max_length=160, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -63,18 +72,36 @@ def get_payment_service(request: Request):
 
 
 @router.get("/merchant/status")
-async def merchant_status(companyId: str = Query(), branchId: str = Query(),
+async def merchant_status(response: Response, companyId: str = Query(), branchId: str = Query(),
                           identity: VerifiedIdentity = Depends(require_identity),
                           service=Depends(get_payment_service)) -> dict:
+    response.headers["Cache-Control"] = "no-store"
     return await run_in_threadpool(service.merchant_status, uid=identity.uid, company=companyId, branch=branchId)
 
 
 @router.post("/merchant/onboarding")
-async def merchant_onboarding(body: MerchantOnboardingRequest,
+async def merchant_onboarding(body: MerchantOnboardingRequest, response: Response,
                               identity: VerifiedIdentity = Depends(require_identity),
                               service=Depends(get_payment_service)) -> dict:
+    recent(identity)
+    response.headers["Cache-Control"] = "no-store"
     return await run_in_threadpool(service.request_merchant_onboarding, uid=identity.uid,
                                    company=body.companyId, branch=body.branchId, email=str(body.email))
+
+
+@router.post("/merchant/refresh")
+async def merchant_refresh(body: MerchantScope, response: Response,
+                           identity: VerifiedIdentity = Depends(require_identity), service=Depends(get_payment_service)):
+    response.headers["Cache-Control"] = "no-store"
+    return await run_in_threadpool(service.refresh_merchant, uid=identity.uid, company=body.companyId, branch=body.branchId)
+
+
+@router.post("/merchant/cancel")
+async def merchant_cancel(body: MerchantConfirmation, response: Response,
+                          identity: VerifiedIdentity = Depends(require_identity), service=Depends(get_payment_service)):
+    recent(identity)
+    response.headers["Cache-Control"] = "no-store"
+    return await run_in_threadpool(service.refresh_merchant, uid=identity.uid, company=body.companyId, branch=body.branchId, cancel=True)
 
 
 @router.post("/qrph/checkouts")
@@ -127,7 +154,26 @@ async def paymongo_webhook(connection_id: str, request: Request,
                            service=Depends(get_payment_service)) -> dict:
     if not paymongo_signature:
         raise HTTPException(401, "Missing webhook signature")
-    raw_body = await request.body()
+    raw_body = await bounded_webhook_body(request)
     await run_in_threadpool(service.handle_webhook, connection_id=connection_id,
                             raw_body=raw_body, signature=paymongo_signature)
+    return {"received": True}
+
+
+async def bounded_webhook_body(request):
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > 1_000_000:
+            raise HTTPException(413, "Webhook payload too large")
+    return bytes(raw)
+
+
+@router.post("/paymongo/onboarding/webhook")
+async def onboarding_webhook(request: Request,
+                            signature: str | None = Header(default=None, alias="Paymongo-Signature"),
+                            service=Depends(get_payment_service)):
+    if not signature:
+        raise HTTPException(401, "Missing webhook signature")
+    await run_in_threadpool(service.onboarding.webhook, await bounded_webhook_body(request), signature)
     return {"received": True}
