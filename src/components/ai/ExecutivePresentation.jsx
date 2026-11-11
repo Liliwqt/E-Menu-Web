@@ -165,12 +165,12 @@ export default function ExecutivePresentation({ open, onClose }) {
             <div className="pres__panel pres__delayed1">
               <div className="pres__bigLabel">Revenue — last 14 days</div>
               <div style={{ marginTop: 12 }}>
-                <Sparkline data={data.trend14.series} width={760} height={90} color="#e6c896" strokeWidth={2.5} />
+                <Sparkline data={data.trend14.series} width={760} height={90} color="var(--primary)" strokeWidth={2.5} />
               </div>
             </div>
             {typeof ai?.confidenceScore === 'number' && ai.confidenceScore > 0 && (
               <div className="pres__delayed2">
-                <span className="pill" style={{ background: 'rgba(196,165,116,0.18)', color: '#e6c896' }}>
+                <span className="pill" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>
                   Analysis confidence: {ai.confidenceScore}%
                 </span>
               </div>
@@ -188,7 +188,7 @@ export default function ExecutivePresentation({ open, onClose }) {
                 <div>
                   <div className="pres__bigLabel">Today</div>
                   <div className="pres__bigValue"><AnimatedNumber value={data.today.revenue} format={peso} duration={1200} /></div>
-                  <div style={{ color: 'rgba(245,230,211,0.6)', fontSize: 'var(--text-sm)', marginTop: 4 }} className="num">
+                  <div style={{ color: 'var(--text-2)', fontSize: 'var(--text-sm)', marginTop: 4 }} className="num">
                     {data.today.orders} orders · AOV {peso(data.today.averageOrderValue)}
                   </div>
                 </div>
@@ -196,15 +196,15 @@ export default function ExecutivePresentation({ open, onClose }) {
                 <div className="pres__delayed1">
                   <div className="pres__bigLabel">Yesterday</div>
                   <div className="pres__bigValue" style={{ opacity: 0.65 }}><AnimatedNumber value={data.yesterday.revenue} format={peso} duration={1200} /></div>
-                  <div style={{ color: 'rgba(245,230,211,0.6)', fontSize: 'var(--text-sm)', marginTop: 4 }} className="num">
+                  <div style={{ color: 'var(--text-2)', fontSize: 'var(--text-sm)', marginTop: 4 }} className="num">
                     {data.yesterday.orders} orders · AOV {peso(data.yesterday.averageOrderValue)}
                   </div>
                 </div>
               </div>
               {data.revenueDelta.available && (
                 <div className="pres__delayed2" style={{ marginTop: 20, display: 'flex', alignItems: 'center', gap: 10 }}>
-                  {data.revenueDelta.direction === 'down' ? <TrendingDown size={20} color="#e08a70" /> : <TrendingUp size={20} color="#8fb98f" />}
-                  <span style={{ fontWeight: 700, fontSize: '1.1rem', color: data.revenueDelta.direction === 'down' ? '#e08a70' : '#8fb98f' }} className="num">
+                  {data.revenueDelta.direction === 'down' ? <TrendingDown size={20} color="var(--danger)" /> : <TrendingUp size={20} color="var(--success)" />}
+                  <span style={{ fontWeight: 700, fontSize: '1.1rem', color: data.revenueDelta.direction === 'down' ? 'var(--danger)' : 'var(--success)' }} className="num">
                     {data.revenueDelta.pct > 0 ? '+' : ''}{data.revenueDelta.pct?.toFixed(1)}% revenue vs yesterday
                   </span>
                 </div>
@@ -224,8 +224,8 @@ export default function ExecutivePresentation({ open, onClose }) {
             <div className="pres__panel">
               <BarChart
                 height={200}
-                color="rgba(196,165,116,0.45)"
-                highlightColor="#c4a574"
+                color="var(--primary)"
+                highlightColor="var(--primary)"
                 data={[
                   { label: `Last week`, value: data.week.lastWeek.revenue, secondary: `${data.week.lastWeek.orders} orders` },
                   { label: `This week`, value: data.week.thisWeek.revenue, secondary: `${data.week.thisWeek.orders} orders`, highlight: true },
@@ -234,8 +234,8 @@ export default function ExecutivePresentation({ open, onClose }) {
               />
               {data.weekDelta.available && (
                 <div className="pres__delayed2" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                  {data.weekDelta.direction === 'down' ? <TrendingDown size={18} color="#e08a70" /> : <TrendingUp size={18} color="#8fb98f" />}
-                  <span className="num" style={{ fontWeight: 700, color: data.weekDelta.direction === 'down' ? '#e08a70' : '#8fb98f' }}>
+                  {data.weekDelta.direction === 'down' ? <TrendingDown size={18} color="var(--danger)" /> : <TrendingUp size={18} color="var(--success)" />}
+                  <span className="num" style={{ fontWeight: 700, color: data.weekDelta.direction === 'down' ? 'var(--danger)' : 'var(--success)' }}>
                     {data.weekDelta.pct > 0 ? '+' : ''}{data.weekDelta.pct?.toFixed(1)}% week over week
                   </span>
                 </div>
@@ -257,26 +257,26 @@ export default function ExecutivePresentation({ open, onClose }) {
             <div className="pres__panel">
               {data.todayProducts.topProducts.length > 0 ? (
                 <RankedBars
-                  color="rgba(196,165,116,0.85)"
+                  color="var(--primary)"
                   data={data.todayProducts.topProducts.map((p) => ({ label: p.name, value: p.quantity, secondary: peso(p.revenue) }))}
                   formatValue={(v) => `${v} sold`}
                 />
               ) : (
-                <p style={{ color: 'rgba(245,230,211,0.6)' }}>No item-level sales yet today.</p>
+                <p style={{ color: 'var(--text-2)' }}>No item-level sales yet today.</p>
               )}
             </div>
             {(winners.length > 0 || losers.length > 0) && (
               <div className="pres__cards pres__delayed2" style={{ gridTemplateColumns: winners.length && losers.length ? '1fr 1fr' : '1fr', display: 'grid' }}>
                 {winners.length > 0 && (
                   <div className="pres__panel" style={{ padding: 'var(--sp-4)' }}>
-                    <div className="pres__bigLabel" style={{ color: '#8fb98f', marginBottom: 8 }}>Gaining demand</div>
-                    {winners.slice(0, 2).map((w, i) => <p key={i} style={{ fontSize: 'var(--text-sm)', color: 'rgba(245,230,211,0.85)', lineHeight: 1.6 }}>{w}</p>)}
+                    <div className="pres__bigLabel" style={{ color: 'var(--success)', marginBottom: 8 }}>Gaining demand</div>
+                    {winners.slice(0, 2).map((w, i) => <p key={i} style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)', lineHeight: 1.6 }}>{w}</p>)}
                   </div>
                 )}
                 {losers.length > 0 && (
                   <div className="pres__panel" style={{ padding: 'var(--sp-4)' }}>
-                    <div className="pres__bigLabel" style={{ color: '#e08a70', marginBottom: 8 }}>Losing demand</div>
-                    {losers.slice(0, 2).map((l, i) => <p key={i} style={{ fontSize: 'var(--text-sm)', color: 'rgba(245,230,211,0.85)', lineHeight: 1.6 }}>{l}</p>)}
+                    <div className="pres__bigLabel" style={{ color: 'var(--danger)', marginBottom: 8 }}>Losing demand</div>
+                    {losers.slice(0, 2).map((l, i) => <p key={i} style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)', lineHeight: 1.6 }}>{l}</p>)}
                   </div>
                 )}
               </div>
@@ -310,7 +310,7 @@ export default function ExecutivePresentation({ open, onClose }) {
               <div className="pres__cards pres__delayed3">
                 {ai.patterns.slice(0, 2).map((p, i) => (
                   <div className="pres__listItem" key={i}>
-                    <Sparkles size={16} style={{ color: '#e6c896', flexShrink: 0, marginTop: 3 }} />
+                    <Sparkles size={16} style={{ color: 'var(--primary)', flexShrink: 0, marginTop: 3 }} />
                     <span>{p}</span>
                   </div>
                 ))}
@@ -329,13 +329,13 @@ export default function ExecutivePresentation({ open, onClose }) {
             <div className="pres__cards">
               {risks.slice(0, 3).map((r, i) => (
                 <div className={`pres__listItem pres__delayed${Math.min(3, i + 1)}`} key={`r${i}`}>
-                  <AlertTriangle size={16} style={{ color: '#e08a70', flexShrink: 0, marginTop: 3 }} />
+                  <AlertTriangle size={16} style={{ color: 'var(--danger)', flexShrink: 0, marginTop: 3 }} />
                   <span>{r}</span>
                 </div>
               ))}
               {opportunities.slice(0, 3).map((o, i) => (
                 <div className={`pres__listItem pres__delayed${Math.min(3, i + 1)}`} key={`o${i}`}>
-                  <Lightbulb size={16} style={{ color: '#fbbf24', flexShrink: 0, marginTop: 3 }} />
+                  <Lightbulb size={16} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: 3 }} />
                   <span>{o}</span>
                 </div>
               ))}
@@ -359,25 +359,25 @@ export default function ExecutivePresentation({ open, onClose }) {
                     <div className="pres__bigLabel">Projected revenue · {data.forecast.weekdayLabel}</div>
                     <div className="pres__bigValue"><AnimatedNumber value={data.forecast.value} format={peso} duration={1400} /></div>
                     <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <span className="pill" style={{ background: 'rgba(196,165,116,0.18)', color: '#e6c896' }}>AI forecast</span>
-                      <span className="pill num" style={{ background: 'rgba(245,230,211,0.1)', color: 'rgba(245,230,211,0.7)' }}>{data.forecast.confidence}% confidence</span>
+                      <span className="pill" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>AI forecast</span>
+                      <span className="pill num" style={{ background: 'var(--text-2)', color: 'var(--text-2)' }}>{data.forecast.confidence}% confidence</span>
                     </div>
                   </div>
                   {data.busy && (
                     <>
-                      <div className="pres__vs" style={{ background: 'rgba(217,171,92,0.14)', borderColor: 'rgba(217,171,92,0.45)', color: '#e0c56e' }}>
+                      <div className="pres__vs" style={{ background: 'var(--warning-soft)', borderColor: 'var(--warning)', color: 'var(--warning)' }}>
                         <CalendarClock size={18} />
                       </div>
                       <div className="pres__delayed1">
                         <div className="pres__bigLabel">Expected rush</div>
                         <div className="pres__bigValue" style={{ fontSize: 'clamp(1.3rem,3vw,2rem)' }}>{data.busy.label}</div>
-                        <div style={{ color: 'rgba(245,230,211,0.55)', fontSize: 'var(--text-sm)', marginTop: 4 }}>from {data.busy.basis}</div>
+                        <div style={{ color: 'var(--text-2)', fontSize: 'var(--text-sm)', marginTop: 4 }}>from {data.busy.basis}</div>
                       </div>
                     </>
                   )}
                 </div>
               ) : (
-                <p style={{ color: 'rgba(245,230,211,0.65)' }}>Forecasting unlocks after about five days of sales history.</p>
+                <p style={{ color: 'var(--text-2)' }}>Forecasting unlocks after about five days of sales history.</p>
               )}
             </div>
             <p className="pres__narration pres__delayed2">
@@ -397,8 +397,8 @@ export default function ExecutivePresentation({ open, onClose }) {
                 <div className={`pres__listItem pres__delayed${Math.min(3, i + 1)}`} key={i}>
                   <span className="pres__badgeNum">{a.priority || i + 1}</span>
                   <span>
-                    <strong style={{ color: '#fff' }}>{a.action}</strong>
-                    {a.detail ? <><br /><span style={{ color: 'rgba(245,230,211,0.7)', fontSize: 'var(--text-sm)' }}>{a.detail}</span></> : null}
+                    <strong style={{ color: 'var(--text-1)' }}>{a.action}</strong>
+                    {a.detail ? <><br /><span style={{ color: 'var(--text-2)', fontSize: 'var(--text-sm)' }}>{a.detail}</span></> : null}
                   </span>
                 </div>
               )) : (
@@ -458,7 +458,7 @@ export default function ExecutivePresentation({ open, onClose }) {
             ))}
           </div>
         )}
-        <button className="pres__navBtn" style={{ minHeight: 38, padding: '0 12px' }} onClick={onClose} aria-label="Close presentation">
+        <button className="pres__navBtn" style={{ minHeight: 48, padding: '0 12px' }} onClick={onClose} aria-label="Close presentation">
           <X size={17} />
         </button>
       </header>
@@ -469,7 +469,7 @@ export default function ExecutivePresentation({ open, onClose }) {
             <div className="pres__orb"><Coffee size={34} /></div>
             <div>
               <h2 className="pres__title" style={{ fontSize: 'clamp(1.3rem,3vw,1.9rem)' }}>Preparing your briefing…</h2>
-              <p style={{ color: 'rgba(245,230,211,0.6)', marginTop: 8 }}>
+              <p style={{ color: 'var(--text-2)', marginTop: 8 }}>
                 The AI consultant is reviewing revenue, products, inventory and demand patterns for {branchLabel}.
               </p>
             </div>

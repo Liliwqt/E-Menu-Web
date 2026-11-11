@@ -111,17 +111,17 @@ export default function HistoryPage() {
           <input className="input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search orders…" aria-label="Search ledger" />
         </div>
         <div>
-          <label className="field-label">From</label>
-          <input type="date" className="input" style={{ width: 'auto' }} value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+          <label className="field-label" htmlFor="ledger-from">From</label>
+          <input id="ledger-from" type="date" className="input" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
         </div>
         <div>
-          <label className="field-label">To</label>
-          <input type="date" className="input" style={{ width: 'auto' }} value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          <label className="field-label" htmlFor="ledger-to">To</label>
+          <input id="ledger-to" type="date" className="input" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
         </div>
         {canCorrect && (
           <div>
-            <label className="field-label">Exclusion reason</label>
-            <select className="select" style={{ width: 'auto' }} value={reason} onChange={(e) => setReason(e.target.value)}>
+            <label className="field-label" htmlFor="ledger-reason">Exclusion reason</label>
+            <select id="ledger-reason" className="select" value={reason} onChange={(e) => setReason(e.target.value)}>
               {CORRECTION_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
           </div>

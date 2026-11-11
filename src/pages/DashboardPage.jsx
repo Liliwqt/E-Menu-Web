@@ -1,21 +1,20 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Banknote, ReceiptText, Gauge, Clock3, Presentation, Sparkles,
+  ReceiptText, Gauge, Clock3, Presentation, Sparkles,
   AlertTriangle, PackageOpen, TrendingUp, TrendingDown, CalendarClock, RefreshCw,
   Radio, Sunrise, PieChart, ScanSearch,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useBranchData } from '../context/BranchDataContext';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
-import Sparkline from '../components/ui/Sparkline';
 import StatDelta from '../components/ui/StatDelta';
 import ScoreRing from '../components/ui/ScoreRing';
 import { AreaChart, DonutChart, HourHeatStrip, RankedBars } from '../components/ui/charts';
 import { formatCurrency } from '../lib/statisticsUtils';
 import { formatDateKey } from '../lib/analyticsApi';
 import {
-  resolvePeriod, getPeriodMetrics, getDelta, getSparkline, buildCategoryIndex,
+  resolvePeriod, getPeriodMetrics, getDelta, buildCategoryIndex,
   getPeriodProductStats, getInventoryHealth, getBusinessHealthScore,
   forecastTomorrowRevenue, forecastBusyHours, forecastStockShortages, formatHourLabel, getDailySeries,
 } from '../lib/executiveMetrics';
@@ -34,10 +33,10 @@ const ExecutivePresentation = lazy(() => import('../components/ai/ExecutivePrese
 const peso = (v) => formatCurrency(v);
 
 /**
- * SLA-style KPI card: value → color-coded trend arrow + % → comparison
- * caption, with the sparkline in normal flow (never overlapping content).
+ * Summary metric: value → labelled trend → comparison
+ * caption. Main charts below retain the detailed revenue and demand series.
  */
-function KpiCard({ icon: Icon, label, value, format, primaryDelta, primaryLabel, secondaryDeltas, spark, sparkColor, note, rise }) {
+function SummaryMetric({ label, value, format, primaryDelta, primaryLabel, secondaryDeltas, note }) {
   const dir = primaryDelta?.direction;
   const trendClass = !primaryDelta?.available || dir === 'flat' ? 'trend-flat' : dir === 'up' ? 'trend-up' : 'trend-down';
   const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '—';
@@ -46,10 +45,9 @@ function KpiCard({ icon: Icon, label, value, format, primaryDelta, primaryLabel,
     : `${primaryDelta.pct > 0 ? '+' : ''}${primaryDelta.pct.toFixed(1)}%`;
 
   return (
-    <div className={`card kpi rise ${rise}`}>
+    <div className="summary-metric">
       <div className="kpi__top">
         <span className="kpi__label">{label}</span>
-        <span className="kpi__icon"><Icon size={17} /></span>
       </div>
       <div className="kpi__value"><AnimatedNumber value={value} format={format} /></div>
 
@@ -74,11 +72,6 @@ function KpiCard({ icon: Icon, label, value, format, primaryDelta, primaryLabel,
         </div>
       )}
 
-      {spark && spark.length > 1 && (
-        <div className="kpi__spark">
-          <Sparkline fluid data={spark} width={220} height={30} color={sparkColor || 'var(--chart-1)'} />
-        </div>
-      )}
       {note && (
         <div className="kpi__note">
           <Sparkles size={12} style={{ marginTop: 2, flexShrink: 0, color: 'var(--primary)' }} />
@@ -109,7 +102,7 @@ function SectionCard({ title, sub, icon: Icon, children, className = '', action 
 
 export default function DashboardPage() {
   const navigate = useNavigate();
-  const { user, nickname, workspace, can } = useAuth();
+  const { workspace, can } = useAuth();
   const {
     branchId, analytics, analyticsLoaded, inventory, logs, aiAnalyticsData, hasOrders, analyticsResource, inventoryResource, logsResource,
   } = useBranchData();
@@ -146,8 +139,6 @@ export default function DashboardPage() {
     const busyForecast = forecastBusyHours(analytics.hourly);
     const shortageForecast = forecastStockShortages(inventory, analytics.products, analytics.daily);
 
-    const revenueSpark = getSparkline(analytics.daily, period.dateKeys[0], 7, 'revenue');
-    const ordersSpark = getSparkline(analytics.daily, period.dateKeys[0], 7, 'orders');
     const trend = getDailySeries(analytics.daily, new Date(), 7, 'revenue');
 
     let revenueNote = '';
@@ -184,8 +175,6 @@ export default function DashboardPage() {
       forecast,
       busyForecast,
       shortageForecast,
-      revenueSpark,
-      ordersSpark,
       trend,
       revenueNote,
       recommendations,
@@ -216,9 +205,6 @@ export default function DashboardPage() {
     }
   }
 
-  const displayName = nickname || user?.email?.split('@')[0] || 'Manager';
-  const hour = new Date().getHours();
-  const timeGreeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const dateLabel = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 
   const operations = <section className="card card--pad operations" aria-label="Daily work">
@@ -242,9 +228,9 @@ export default function DashboardPage() {
       <>
         {operations}
         <p role="status">Loading dashboard…</p>
-        <div className="dash__kpis">
-          {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 148, borderRadius: 'var(--r-lg)' }} />)}
-        </div>
+        <section className="dash__summary" aria-label="Today’s totals">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 80, borderRadius: 'var(--r-lg)' }} />)}
+        </section>
         <div className="dash__grid2">
           <div className="skeleton" style={{ height: 280, borderRadius: 'var(--r-lg)' }} />
           <div className="skeleton" style={{ height: 280, borderRadius: 'var(--r-lg)' }} />
@@ -261,21 +247,20 @@ export default function DashboardPage() {
   return (
     <>
       {operations}
-      {/* ── Hero ── */}
-      <div className="dash__hero rise">
+      {/* Page summary */}
+      <div className="dash__header">
         <div>
-          <h1 className="dash__greeting">{timeGreeting}, {displayName}</h1>
-          <p className="dash__date">{dateLabel} · How is the business performing today?</p>
+          <h2 className="dash__title">Today’s overview</h2>
+          <p className="dash__date">{dateLabel}</p>
         </div>
         <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
           {view?.health?.status && (
             <span className={`pill ${view.health.status.tone === 'excellent' ? 'pill--success' : view.health.status.tone === 'stable' ? 'pill--warning' : 'pill--danger'}`} style={{ alignSelf: 'center' }}>
-              <span className="pill-dot" />
               Business {view.health.status.label}
             </span>
           )}
           {aiEnabled && (
-            <button className="btn btn--primary" onClick={() => setPresentationOpen(true)} disabled={!hasOrders}>
+            <button className="btn btn--secondary" onClick={() => setPresentationOpen(true)} disabled={!hasOrders}>
               <Presentation size={16} />
               Executive Presentation
             </button>
@@ -294,36 +279,27 @@ export default function DashboardPage() {
         </div>
       ) : (
         <>
-          {/* ── KPI grid ── */}
-          <div className="dash__kpis">
-            <KpiCard
-              rise="rise-1"
-              icon={Banknote}
+          {/* Today’s totals use one summary surface rather than separate cards. */}
+          <section className="dash__summary" aria-label="Today’s totals">
+            <SummaryMetric
               label="Today's Revenue"
               value={m.revenue}
               format={(v) => peso(v)}
               primaryDelta={view.revenueDelta}
               primaryLabel="yesterday"
               secondaryDeltas={[{ delta: view.revenueWeekDelta, label: 'vs last week' }]}
-              spark={view.revenueSpark}
               note={view.revenueNote}
             />
-            <KpiCard
-              rise="rise-2"
-              icon={ReceiptText}
+            <SummaryMetric
               label="Today's Orders"
               value={m.orders}
               format={(v) => Math.round(v).toLocaleString()}
               primaryDelta={view.ordersDelta}
               primaryLabel="yesterday"
               secondaryDeltas={[{ delta: view.ordersWeekDelta, label: 'vs last week' }]}
-              spark={view.ordersSpark}
-              sparkColor="var(--chart-2)"
               note={m.peak ? `Busiest at ${formatHourLabel(m.peak.peakHour)} with ${m.peak.peakOrders} orders.` : 'Order flow appears here as the day builds.'}
             />
-            <KpiCard
-              rise="rise-3"
-              icon={Gauge}
+            <SummaryMetric
               label="Average Order Value"
               value={m.averageOrderValue}
               format={(v) => peso(v)}
@@ -331,9 +307,7 @@ export default function DashboardPage() {
               primaryLabel="yesterday"
               note={view.productStats.bestCategory ? `${view.productStats.bestCategory.name} is today's top-earning category.` : 'AOV compares your ticket size day over day.'}
             />
-            <KpiCard
-              rise="rise-4"
-              icon={Clock3}
+            <SummaryMetric
               label="Peak Service Hour"
               value={m.peak ? m.peak.peakHour : 0}
               format={() => (m.peak ? formatHourLabel(m.peak.peakHour) : '—')}
@@ -343,58 +317,7 @@ export default function DashboardPage() {
                   : `Estimated profit today: ${peso(m.revenue * 0.65)} (assumes 65% gross margin).`
               }
             />
-          </div>
-
-          {/* ── AI operations suite ── */}
-          {aiEnabled ? (
-            <div className="suite rise-2">
-              {[
-                {
-                  icon: Radio,
-                  name: 'AI Live Operations Analyst',
-                  desc: 'A pulse on service as it happens.',
-                  onClick: () => window.dispatchEvent(new CustomEvent('emp:open-ai', { detail: { mode: 'live', userText: 'Give me a live operations update.' } })),
-                },
-                {
-                  icon: Sunrise,
-                  name: 'AI Shift Handoff',
-                  desc: 'Start the shift fully briefed.',
-                  onClick: () => window.dispatchEvent(new CustomEvent('emp:open-ai', { detail: { mode: 'briefing', userText: 'Give me my shift briefing.' } })),
-                },
-                {
-                  icon: PackageOpen,
-                  name: 'AI Inventory Intelligence',
-                  desc: 'Stock levels, usage and restock radar.',
-                  onClick: () => navigate(`/inventory/${branchId}`),
-                },
-                {
-                  icon: TrendingUp,
-                  name: 'AI Sales Insights',
-                  desc: 'What sold, when, and why.',
-                  onClick: () => navigate(`/analytics/${branchId}`),
-                },
-                {
-                  icon: Sparkles,
-                  name: 'AI Recommendations',
-                  desc: 'Next actions ranked by impact.',
-                  onClick: () => window.dispatchEvent(new CustomEvent('emp:open-ai', { detail: { mode: 'opschat', userText: 'What are your top recommended actions right now, ranked by business impact?' } })),
-                },
-              ].filter(mod => premiumEnabled || !['AI Live Operations Analyst', 'AI Shift Handoff'].includes(mod.name)).map((mod) => (
-                <button key={mod.name} className="suite__card" onClick={mod.onClick}>
-                  <span className="suite__icon"><mod.icon size={16} /></span>
-                  <span className="suite__name">{mod.name}</span>
-                  <span className="suite__desc">{mod.desc}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <UpgradePrompt
-              feature="AI Operations suite"
-              description="Starter adds revenue AI; Premium adds the live analyst, shift handoff and simulations. Ask the owner to view plans."
-              branchId={branchId}
-              deniedBy={aiDeniedBy}
-            />
-          )}
+          </section>
 
           {/* ── Health + trend ── */}
           <div className="dash__grid2">
@@ -598,7 +521,7 @@ export default function DashboardPage() {
               icon={ScanSearch}
               className="rise-5"
             >
-              <div style={{ display: 'grid', gap: 'var(--sp-3)', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
+              <div style={{ display: 'grid', gap: 'var(--sp-3)', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>
                 {aiAnalyticsData.detectedPatterns.slice(0, 6).map((p) => (
                   <div className="rec" key={p.key}>
                     <div className="rec__head">
@@ -615,7 +538,7 @@ export default function DashboardPage() {
           {/* ── Recommendations ── */}
           {aiEnabled && view.recommendations.length > 0 && (
             <SectionCard title="Smart Recommendations" sub="Ranked by business impact — each with evidence and confidence" icon={Sparkles} className="rise-6">
-              <div style={{ display: 'grid', gap: 'var(--sp-3)', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
+              <div style={{ display: 'grid', gap: 'var(--sp-3)', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
                 {view.recommendations.map((rec, i) => (
                   <div className="rec" key={i}>
                     <div className="rec__head">
@@ -650,6 +573,60 @@ export default function DashboardPage() {
               </div>
             </SectionCard>
           )}
+          {/* ── AI operations suite ── */}
+          {aiEnabled ? (
+            <section className="analysis-tools" aria-label="Analysis tools">
+              <h2 className="card-title">Analysis tools</h2>
+              <div className="suite">
+              {[
+                {
+                  icon: Radio,
+                  name: 'AI Live Operations Analyst',
+                  desc: 'Review current operations.',
+                  onClick: () => window.dispatchEvent(new CustomEvent('emp:open-ai', { detail: { mode: 'live', userText: 'Give me a live operations update.' } })),
+                },
+                {
+                  icon: Sunrise,
+                  name: 'AI Shift Handoff',
+                  desc: 'Prepare a shift handoff.',
+                  onClick: () => window.dispatchEvent(new CustomEvent('emp:open-ai', { detail: { mode: 'briefing', userText: 'Give me my shift briefing.' } })),
+                },
+                {
+                  icon: PackageOpen,
+                  name: 'AI Inventory Intelligence',
+                  desc: 'Review stock and restocking.',
+                  onClick: () => navigate(`/inventory/${branchId}`),
+                },
+                {
+                  icon: TrendingUp,
+                  name: 'AI Sales Insights',
+                  desc: 'Review sales performance.',
+                  onClick: () => navigate(`/analytics/${branchId}`),
+                },
+                {
+                  icon: Sparkles,
+                  name: 'AI Recommendations',
+                  desc: 'Review recommended actions.',
+                  onClick: () => window.dispatchEvent(new CustomEvent('emp:open-ai', { detail: { mode: 'opschat', userText: 'What are your top recommended actions right now, ranked by business impact?' } })),
+                },
+              ].filter(mod => premiumEnabled || !['AI Live Operations Analyst', 'AI Shift Handoff'].includes(mod.name)).map((mod) => (
+                <button key={mod.name} className="suite__card" onClick={mod.onClick}>
+                  <span className="suite__icon"><mod.icon size={16} /></span>
+                  <span className="suite__name">{mod.name}</span>
+                  <span className="suite__desc">{mod.desc}</span>
+                </button>
+              ))}
+              </div>
+            </section>
+          ) : (
+            <UpgradePrompt
+              feature="AI Operations suite"
+              description="Starter adds revenue AI; Premium adds the live analyst, shift handoff and simulations. Ask the owner to view plans."
+              branchId={branchId}
+              deniedBy={aiDeniedBy}
+            />
+          )}
+
         </>
       )}
 

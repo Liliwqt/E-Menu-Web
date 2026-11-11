@@ -47,12 +47,12 @@
   justify-self: start;
   margin-top: 4px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--surface-3);
   color: var(--text-2);
   font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .team__notice,
@@ -151,7 +151,7 @@
 
 .team__count {
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--surface-3);
   font-size: 0.7rem;
   font-weight: 700;
@@ -270,8 +270,8 @@
 .team__label {
   font-size: 0.74rem;
   font-weight: 750;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--text-3);
 }
 
@@ -340,3 +340,8 @@
   .team__row { padding: 11px var(--sp-3); }
   .team__dialog { max-height: 92%; }
 }
+
+.team button { min-height:48px; }
+.team__segment { border-bottom:2px solid transparent; border-radius:0; }
+.team__segment.is-active { box-shadow:none; border-bottom-color:var(--primary); color:var(--primary); }
+@media (max-width:560px) { .team { padding:24px 16px 48px; } }

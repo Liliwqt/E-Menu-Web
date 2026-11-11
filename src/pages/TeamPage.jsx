@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useOperationalAccess } from '../hooks/useOperationalAccess';
 import ReadOnlyNotice from '../components/ui/ReadOnlyNotice';
 import { useCallback, useEffect, useState } from 'react';
@@ -76,6 +77,12 @@ export default function TeamPage() {
     setAddRole(canAddManager ? ROLE.MANAGER : ROLE.STAFF);
     setAddOpen(true);
   }
+
+  const dialogRef = useDialogFocus(addOpen ? 'add' : confirmRemove ? 'remove' : null, () => {
+    if (working) return;
+    if (addOpen) closeAdd();
+    else setConfirmRemove(null);
+  });
 
   // Closing the dialog drops any validation message with it, so a stale error
   // never lingers on the page behind a dialog the user already dismissed.
@@ -260,7 +267,7 @@ export default function TeamPage() {
           className="team__overlay"
           onClick={(e) => { if (e.target === e.currentTarget && !working) closeAdd(); }}
         >
-          <form className="team__dialog" onSubmit={submitAdd} noValidate>
+          <form ref={dialogRef} className="team__dialog" role="dialog" aria-modal="true" aria-label="Add an account" tabIndex={-1} onSubmit={submitAdd} noValidate>
             <div className="team__dialogHead">
               <h2>Add an account</h2>
               <button
@@ -283,6 +290,7 @@ export default function TeamPage() {
                       key={card.id}
                       type="button"
                       className={`team__segment ${addRole === card.id ? 'is-active' : ''}`}
+                      aria-pressed={addRole === card.id}
                       onClick={() => setAddRole(card.id)}
                     >
                       {card.label}
@@ -359,7 +367,7 @@ export default function TeamPage() {
           className="team__overlay"
           onClick={(e) => { if (e.target === e.currentTarget && !working) setConfirmRemove(null); }}
         >
-          <div className="team__dialog team__dialog--sm" role="dialog" aria-modal="true">
+          <div ref={dialogRef} className="team__dialog team__dialog--sm" role="dialog" aria-modal="true" aria-label="Remove access" tabIndex={-1}>
             <div className="team__dialogHead">
               <h2>Remove access?</h2>
               <button

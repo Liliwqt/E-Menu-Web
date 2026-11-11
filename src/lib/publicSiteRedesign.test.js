@@ -175,7 +175,9 @@ test('public layout never relies on viewport height units', () => {
 });
 
 test('interactive targets are at least 44px and focus is visible', () => {
-  assert.match(publicCss, /min-height:\s*44px/, 'public controls need a 44px minimum target');
+  const targets = [...publicCssCode.matchAll(/min-height:\s*(\d+)px/g)].map(match => Number(match[1]));
+  assert.ok(targets.length > 0, 'public controls must declare touch targets');
+  assert.ok(targets.every(height => height >= 44), 'public controls need at least 44px, including larger targets');
   assert.match(publicCss, /:focus-visible/, 'focus must be visible');
   assert.match(loginCss, /:focus-visible/, 'sign-in focus must be visible');
   assert.match(publicCss, /prefers-reduced-motion/, 'reduced motion must be honoured');

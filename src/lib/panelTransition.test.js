@@ -65,12 +65,13 @@ test('the detector finds keyframes and their opacity, or it would guard nothing'
   assert.equal(animationName('.x { animation: pageSlideIn var(--dur-med) linear; }'), 'pageSlideIn');
 });
 
-test('the content panel slides in; it never fades its opacity', () => {
+test('the content panel stays opaque, including when entrance animation is disabled', () => {
   const body = ruleBody('.page-enter');
   assert.ok(body, '.page-enter must have a rule in base.css');
 
   const name = animationName(body);
-  assert.ok(name, `.page-enter must declare an animation; got: ${body}`);
+  if (name === 'none') return;
+  assert.ok(name, `.page-enter must explicitly disable or declare its animation; got: ${body}`);
 
   const keyframe = keyframeBody(name);
   assert.ok(keyframe, `@keyframes ${name} must exist in base.css`);

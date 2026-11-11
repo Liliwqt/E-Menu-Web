@@ -1,5 +1,5 @@
 import '../../styles/workflows.css';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, TrendingUp, Boxes, ReceiptText, UtensilsCrossed,
@@ -81,6 +81,17 @@ export default function AppShell({ children, title }) {
   const [deviceDialogOpen, setDeviceDialogOpen] = useState(false);
   const [deviceUid, setDeviceUid] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
+  const shellRef = useRef(null);
+  const bottomNavRef = useRef(null);
+  useEffect(() => {
+    const nav = bottomNavRef.current;
+    if (!nav) return undefined;
+    const measure = () => shellRef.current?.style.setProperty('--shell-bottom-nav-h', `${Math.ceil(nav.getBoundingClientRect().height)}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, []);
   // Role and plan together. isAiEnabled() alone is only the plan half.
   const aiEnabled = useAiAccess();
   const { billing } = useSubscription();
@@ -142,7 +153,7 @@ export default function AppShell({ children, title }) {
   }
 
   return (
-    <div className="shell">
+    <div className="shell" ref={shellRef}>
       {/* ── Desktop sidebar ── */}
       <aside className="shell__sidebar">
         <div className="shell__brand">
@@ -214,10 +225,7 @@ export default function AppShell({ children, title }) {
           <div className="flex gap-3" style={{ alignItems: 'center' }}>
             <h1 className="shell__pageTitle">{pageTitle}</h1>
             <span className="pill pill--brand">{branchName}</span>
-            <span className="pill pill--neutral" style={{ gap: 8 }}>
-              <span className="live-dot" />
-              Live
-            </span>
+
           </div>
           <div className="shell__topActions">
             <button className="btn btn--ghost btn--icon" onClick={() => setHelpOpen(true)} aria-label="Help Center" title="Help Center">
@@ -262,50 +270,23 @@ export default function AppShell({ children, title }) {
           </div>
         </header>
 
-        {/* Mobile header */}
+        {/* Mobile header: actions remain reachable without crowding the branch selector. */}
         <header className="shell__mobileHeader">
-          <div className="flex gap-2" style={{ alignItems: 'center' }}>
-            <div className="shell__brandMark" style={{ width: 32, height: 32, borderRadius: 10 }}>
-              <Coffee size={16} />
-            </div>
-            <div>
-              <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: '0.95rem', lineHeight: 1.1 }}>{pageTitle}</div>
-              {/* Compact branch switcher: also available on mobile/portrait. */}
-              <BranchSwitcher branchId={branchId} compact />
-            </div>
-          </div>
-          <div className="flex gap-2" style={{ alignItems: 'center' }}>
-            <button className="btn btn--ghost btn--icon btn--sm" onClick={() => setHelpOpen(true)} aria-label="Help">
-              <HelpCircle size={17} />
-            </button>
-            <button className="btn btn--ghost btn--icon btn--sm" onClick={toggleTheme} aria-label="Toggle theme">
-              {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
+          <h1 className="shell__mobileTitle">{pageTitle}</h1>
+          <div className="shell__mobileActions">
+            <button className="btn btn--ghost btn--icon" onClick={toggleTheme} aria-label="Toggle theme">
+              {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
             </button>
             {embeddedInApp && (
-              <button
-                className="btn btn--ghost btn--icon btn--sm"
-                onClick={handleDeviceClick}
-                aria-label="Enter device mode"
-                title="Register this device as a device and enter device mode"
-              >
-                <Monitor size={17} />
+              <button className="btn btn--ghost btn--icon" onClick={handleDeviceClick} aria-label="Enter device mode">
+                <Monitor size={18} />
               </button>
             )}
-            {aiEnabled && (
-              <button className="shell__aiBtn" style={{ minHeight: 34, padding: '0 12px' }} onClick={() => setAiOpen(true)}>
-                <Sparkles size={14} />
-                AI
-              </button>
-            )}
-            <button
-              className="shell__avatar shell__avatar--button"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="Account settings"
-              title="Account settings"
-            >
+            <button className="btn btn--ghost btn--icon" onClick={() => setSettingsOpen(true)} aria-label="Account settings">
               <User size={18} />
             </button>
           </div>
+          <BranchSwitcher branchId={branchId} compact />
         </header>
 
         {/* The page's lazy chunk suspends here, so the shell above stays mounted
@@ -319,7 +300,7 @@ export default function AppShell({ children, title }) {
       </div>
 
       {/* ── Mobile bottom nav ── */}
-      <nav className="shell__bottomNav" aria-label="Primary">
+      <nav className="shell__bottomNav" aria-label="Primary" ref={bottomNavRef}>
         {navMobile.map((item) => (
           <button
             key={item.key}
@@ -334,6 +315,9 @@ export default function AppShell({ children, title }) {
       </nav>
 
       <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More navigation">
+            <button className="shell__navItem" onClick={() => { setMoreOpen(false); setHelpOpen(true); }}>
+              <HelpCircle size={18} /> Help & support
+            </button>
             {navInsights.length > 0 && (
               <>
                 <div className="shell__navLabel">Reports & insights</div>

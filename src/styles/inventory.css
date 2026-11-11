@@ -22,11 +22,11 @@
 }
 
 .inv__summaryValue { font-family: var(--font-display); font-size: var(--text-xl); font-weight: 700; line-height: 1.1; }
-.inv__summaryLabel { font-size: var(--text-xs); color: var(--text-3); font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; }
+.inv__summaryLabel { font-size: var(--text-xs); color: var(--text-3); font-weight: 650; text-transform: none; letter-spacing: 0; }
 
 .inv__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: var(--sp-4);
 }
 
@@ -41,7 +41,7 @@
 .inv-item__unit { color: var(--text-3); font-size: var(--text-sm); font-weight: 550; }
 
 .inv-item__bar { height: 8px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
-.inv-item__fill { height: 100%; border-radius: 99px; transition: width 900ms var(--ease-out), background 300ms ease; }
+.inv-item__fill { height: 100%; border-radius: 99px; transition: background 150ms ease; }
 
 .inv-item__foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .inv-item__pred { font-size: var(--text-xs); color: var(--text-3); display: flex; align-items: center; gap: 5px; }
@@ -91,10 +91,10 @@
   font-weight: 700;
   display: grid;
   place-items: center;
-  transition: all var(--dur-fast) ease;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 .inv__stepBtn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
-.inv__stepBtn:active { transform: scale(0.94); }
+.inv__stepBtn:active {  }
 
 .inv__stepValue {
   width: 110px;
@@ -118,3 +118,11 @@
 @media (max-width: 480px) {
   .inv__summary { grid-template-columns: 1fr; }
 }
+
+.inv__summary { gap:0; border-block:1px solid var(--border); }
+.inv__summaryCard { background:transparent; border:0; border-right:1px solid var(--border); border-radius:0; box-shadow:none; padding:16px; min-width:0; }
+.inv__summaryCard:last-child { border-right:0; }
+.inv__summaryIcon { display:none; }
+.inv-item__name { overflow-wrap:anywhere; }
+@media (max-width:1100px) { .inv__summaryCard:nth-child(even) { border-right:0; } .inv__summaryCard:nth-child(n+3) { border-top:1px solid var(--border); } }
+@media (max-width:480px) { .inv__summary { grid-template-columns:repeat(2,minmax(0,1fr)); } }

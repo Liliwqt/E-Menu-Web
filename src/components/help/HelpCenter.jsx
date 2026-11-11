@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useState, useRef, useEffect } from 'react';
 import { X, ChevronRight, LayoutDashboard, TrendingUp, Boxes, ReceiptText,
   UtensilsCrossed, FileBarChart, Sparkles, Presentation, Settings2,
@@ -11,11 +12,11 @@ const SECTIONS = [
     content: [
       {
         heading: 'Welcome to E-Menu Portal',
-        text: 'This app helps you manage your restaurant easily. \n\n• Track daily sales in real time.\n• Know exactly what is running out of stock.\n• Let our AI suggest ways to make more money.',
+        text: 'This app helps you manage your business. \n\n• Track daily sales in real time.\n• Know exactly what is running out of stock.\n• Let our AI suggest ways to make more money.',
       },
       {
         heading: 'How to move around',
-        text: '• On computers: Use the menu on the left, grouped into Overview, Insights, and Settings.\n• On phones: Use the four buttons at the bottom for everyday tools — Dashboard, Orders, Menu, Inventory.\n• Tap More on the bottom bar to reach Analytics, Reports, Order History, Devices, and Subscription.',
+        text: '• On computers: Use the menu on the left, grouped into Daily work, Reports & insights, and Administration.\n• On phones: Use the four buttons at the bottom for everyday tools — Dashboard, Orders, Menu, Inventory.\n• Tap More on the bottom bar to reach Analytics, Reports, Order History, Devices, and Subscription.',
       }
     ],
   },
@@ -169,6 +170,7 @@ const SECTIONS = [
 export default function HelpCenter({ open, onClose }) {
   const [activeSection, setActiveSection] = useState('getting-started');
   const bodyRef = useRef(null);
+  const dialogRef = useDialogFocus(open, onClose);
 
   useEffect(() => {
     if (open && bodyRef.current) {
@@ -176,21 +178,13 @@ export default function HelpCenter({ open, onClose }) {
     }
   }, [activeSection, open]);
 
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   const section = SECTIONS.find((s) => s.id === activeSection) || SECTIONS[0];
 
   return (
     <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="help" onClick={(e) => e.stopPropagation()}>
+      <div className="help" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Help Center" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         {/* Sidebar nav (desktop) */}
         <aside className="help__nav">
           <div className="help__navHead">
@@ -217,6 +211,7 @@ export default function HelpCenter({ open, onClose }) {
             {/* Mobile section selector */}
             <select
               className="help__mobileSelect select"
+              aria-label="Help topic"
               value={activeSection}
               onChange={(e) => setActiveSection(e.target.value)}
             >
@@ -239,8 +234,8 @@ export default function HelpCenter({ open, onClose }) {
                 <h3 className="help__articleTitle">{item.heading}</h3>
                 {item.visualIcon && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', margin: '16px 0', padding: '16px', background: 'var(--surface-2)', borderRadius: 'var(--r-md)', border: '1px solid var(--border)' }}>
-                    <div style={{ background: 'var(--primary)', color: 'white', padding: '12px', borderRadius: '12px', display: 'flex' }}>
-                      <item.visualIcon size={32} />
+                    <div style={{ color: 'var(--primary)', padding: '4px', display: 'flex' }}>
+                      <item.visualIcon size={20} />
                     </div>
                     <span style={{ fontSize: 'var(--text-md)', fontWeight: 650, color: 'var(--text-1)' }}>Look for this icon</span>
                   </div>

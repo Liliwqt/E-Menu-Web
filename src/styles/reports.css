@@ -14,7 +14,7 @@
   justify-content: space-between;
   gap: var(--sp-4);
   align-items: flex-start;
-  border-bottom: 2px solid var(--text-1);
+  border-bottom: 1px solid var(--border);
   padding-bottom: var(--sp-5);
   margin-bottom: var(--sp-6);
   flex-wrap: wrap;
@@ -27,8 +27,8 @@
 .report__sectionTitle {
   font-size: var(--text-xs);
   font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--primary);
   margin-bottom: var(--sp-4);
   display: flex;
@@ -39,7 +39,7 @@
 
 .report__kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-3); }
 .report__kpi { padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); }
-.report__kpiLabel { font-size: var(--text-xs); color: var(--text-3); font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; }
+.report__kpiLabel { font-size: var(--text-xs); color: var(--text-3); font-weight: 650; text-transform: none; letter-spacing: 0; }
 .report__kpiValue { font-family: var(--font-display); font-size: var(--text-xl); font-weight: 700; margin-top: 4px; }
 
 .report__summary {

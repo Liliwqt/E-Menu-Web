@@ -43,10 +43,7 @@ export default function WorkspaceSetupPage() {
         <header className="onboard__header">
           <div className="onboard__mark"><Store size={22} /></div>
           <div>
-            <p className="onboard__eyebrow">
-              Welcome{user?.displayName ? `, ${user.displayName}` : user?.email ? `, ${user.email}` : ''}
-            </p>
-            <h1>Set up your restaurant workspace</h1>
+            <h1>Set up your business workspace</h1>
             <p>
               Add your operating details. Your branch starts with a one-time 14-day Starter trial.
             </p>
@@ -90,7 +87,7 @@ export default function WorkspaceSetupPage() {
               />
             </label>
             <label>
-              Restaurant type
+              Business type
               <select value={serviceType} onChange={(event) => setServiceType(event.target.value)}>
                 <option value="cafe">Café</option>
                 <option value="restaurant">Restaurant</option>

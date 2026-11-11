@@ -1,8 +1,4 @@
-/* ── Login — Version 1 aesthetic, faithfully restored ─────────────
-   Matches the reference project: café photo backdrop, solid #2d2d2d
-   card with 8px radius, gold #c4a574 branding, flat #a08050 button
-   and tagline, #3a3a3a inputs. Modern touches kept deliberately
-   subtle: focus rings, inline loading spinner, safe-area padding. */
+/* Sign-in retains the chosen photo; form controls follow the shared system. */
 
 .lg__page {
   /* `%`, not `100dvh` — viewport units are 0 in the Android WebView. */
@@ -21,14 +17,15 @@
 .lg__box {
   width: 100%;
   max-width: 420px;
-  background: #2d2d2d;
+  background: var(--surface);
   border-radius: 8px;
-  padding: 40px 48px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  padding: 32px;
+  box-shadow: var(--shadow-md);
+  border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 20px;
-  animation: lgCardIn 500ms var(--ease-out) backwards;
+  animation: none;
 }
 
 @keyframes lgCardIn {
@@ -37,62 +34,61 @@
 }
 
 .lg__logoSection {
-  text-align: center;
+  text-align: left;
   margin-bottom: 8px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
 }
 
 .lg__brandName {
-  font-family: 'Fraunces', serif;
-  font-size: 32px;
+  font-family: var(--font-display);
+  font-size: 28px;
   font-weight: 700;
-  color: #c4a574;
+  color: var(--primary);
   margin: 0;
-  letter-spacing: 1px;
+  letter-spacing: 0;
   line-height: 1.2;
 }
 
 
 .lg__tagline {
-  background: #a08050;
-  color: #f5e6d3;
-  padding: 8px 16px;
-  font-size: 12px;
+  color: var(--text-2);
+  padding: 0;
+  font-size: var(--text-xs);
   font-weight: 600;
-  letter-spacing: 0.5px;
+  letter-spacing: 0;
   margin-top: 12px;
-  border-radius: 4px;
+  border-radius: 8px;
 }
 
 .lg__form { display: flex; flex-direction: column; gap: 20px; }
 
 .lg__group { display: flex; flex-direction: column; gap: 8px; }
 
-.lg__label { font-size: 14px; font-weight: 600; color: #c4a574; }
+.lg__label { font-size: 14px; font-weight: 600; color: var(--primary); }
 
 .lg__input {
   padding: 12px 14px;
-  min-height: 46px;
-  border: 1px solid #5a5a5a;
-  border-radius: 4px;
+  min-height: 48px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   font-size: 14px;
   font-family: inherit;
-  background: #3a3a3a;
-  color: #f5e6d3;
-  transition: border-color 250ms ease, box-shadow 250ms ease;
+  background: var(--surface-input);
+  color: var(--text-1);
+  transition: border-color 150ms ease;
 }
 
-.lg__input::placeholder { color: #9a8b72; }
+.lg__input::placeholder { color: var(--text-3); }
 
 .lg__input:focus {
-  outline: none;
-  border-color: #a08050;
-  box-shadow: 0 0 0 3px rgba(196, 165, 116, 0.25);
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-color: var(--primary);
 }
 
-.lg__input:disabled { background-color: #353535; opacity: 0.8; cursor: not-allowed; }
+.lg__input:disabled { background-color: var(--surface-3); opacity: 0.8; cursor: not-allowed; }
 
 .lg__passwordWrap { position: relative; display: flex; align-items: center; }
 .lg__passwordWrap .lg__input { flex: 1; padding-right: 46px; }
@@ -102,37 +98,37 @@
   right: 10px;
   background: none;
   border: none;
-  color: #c4a574;
+  color: var(--primary);
   padding: 6px;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 4px;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
   transition: color 150ms ease, background 150ms ease;
 }
-.lg__toggle:hover { color: #d4b584; background: rgba(196, 165, 116, 0.08); }
+.lg__toggle:hover { color: var(--primary-strong); background: rgba(196, 165, 116, 0.08); }
 
 .lg__error {
-  background-color: rgba(180, 80, 80, 0.3);
-  border: 1px solid #a06060;
-  border-radius: 4px;
+  background-color: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: 8px;
   padding: 12px;
-  color: #e8a0a0;
+  color: var(--danger);
   font-size: 14px;
-  text-align: center;
+  text-align: left;
   margin: -8px 0 0 0;
   animation: riseIn var(--dur-med) var(--ease-out) backwards;
 }
 
 .lg__ok {
-  background-color: rgba(80, 180, 80, 0.2);
-  border: 1px solid #60a060;
-  border-radius: 4px;
+  background-color: var(--success-soft);
+  border: 1px solid var(--success);
+  border-radius: 8px;
   padding: 12px;
-  color: #a0e8a0;
+  color: var(--success);
   font-size: 14px;
-  text-align: center;
+  text-align: left;
   margin: -8px 0 0 0;
 }
 
@@ -151,12 +147,12 @@
   gap: 6px;
   cursor: pointer;
   user-select: none;
-  color: #c4a574;
+  color: var(--primary);
 }
 .lg__stay input[type='checkbox'] { cursor: pointer; width: 16px; height: 16px; accent-color: #a08050; }
 
 .lg__link {
-  color: #c4a574;
+  color: var(--primary);
   background: none;
   border: none;
   padding: 2px;
@@ -164,110 +160,111 @@
   font-weight: 500;
   transition: color 150ms ease;
 }
-.lg__link:hover { color: #d4b584; text-decoration: underline; }
+.lg__link:hover { color: var(--primary-strong); text-decoration: underline; }
 
 .lg__submit {
+  color: var(--on-primary);
   padding: 12px 18px;
   min-height: 48px;
-  background-color: #a08050;
-  color: #f5e6d3;
+  background-color: var(--primary);
+  color: var(--on-primary);
   border: none;
-  border-radius: 4px;
+  border-radius: 8px;
   font-size: 16px;
   font-weight: 600;
   margin-top: 8px;
-  transition: background-color 250ms ease, transform 150ms var(--ease-out);
+  transition: background-color 150ms ease;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
 }
 
-.lg__submit:hover:not(:disabled) { background-color: #b8956b; }
-.lg__submit:active:not(:disabled) { transform: scale(0.985); }
+.lg__submit:hover:not(:disabled) { background-color: var(--primary-strong); }
+
 .lg__submit:disabled { opacity: 0.7; cursor: not-allowed; }
 
 .lg__divider {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #9d9d9d;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  text-transform: none;
+  letter-spacing: 0;
 }
-.lg__divider::before, .lg__divider::after { content: ''; height: 1px; background: #4a4a4a; flex: 1; }
+.lg__divider::before, .lg__divider::after { content: ''; height: 1px; background: var(--border); flex: 1; }
 
 .lg__google {
-  min-height: 46px;
+  min-height: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  border: 1px solid #6a6256;
-  border-radius: 4px;
-  background: #3a3a3a;
-  color: #f5e6d3;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-input);
+  color: var(--text-1);
   font: inherit;
   font-weight: 600;
 }
-.lg__google:hover:not(:disabled) { background: #45413a; border-color: #a08050; }
+.lg__google:hover:not(:disabled) { background: var(--surface-2); border-color: var(--primary); }
 .lg__google:disabled { opacity: .7; cursor: not-allowed; }
-.lg__switch { margin: -4px 0 0; text-align: center; color: #c9b99f; font-size: 13px; }
+.lg__switch { margin: -4px 0 0; text-align: left; color: var(--text-2); font-size: var(--text-sm); }
 
 .lg__spinner {
   width: 17px;
   height: 17px;
   border: 2px solid rgba(245, 230, 211, 0.35);
-  border-top-color: #f5e6d3;
+  border-top-color: var(--text-1);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
 
 .lg__back {
-  text-align: center;
-  color: #c4a574;
+  text-align: left;
+  color: var(--primary);
   font-size: 14px;
   margin-top: 4px;
   background: none;
   border: none;
   font-family: inherit;
 }
-.lg__back:hover { color: #d4b584; text-decoration: underline; }
+.lg__back:hover { color: var(--primary-strong); text-decoration: underline; }
 
 .lg__footer {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 18px;
   padding-top: 12px;
-  border-top: 1px solid #4a4a4a;
-  font-size: 13px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
 }
 
 .lg__footerLink {
   background: none;
   border: none;
   padding: 0;
-  color: #c4a574;
+  color: var(--primary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-sm);
   transition: color 150ms ease;
   /* 44px minimum target for touch, without changing the visual density of a
      row of small text links. */
-  min-height: 44px;
+  min-height: 48px;
   display: inline-flex;
   align-items: center;
 }
-.lg__footerLink:hover { color: #d4b584; text-decoration: underline; }
-.lg__footerLink:focus-visible { outline: 3px solid #d4b584; outline-offset: 3px; border-radius: 4px; }
+.lg__footerLink:hover { color: var(--primary-strong); text-decoration: underline; }
+.lg__footerLink:focus-visible { outline: 3px solid #d4b584; outline-offset: 3px; border-radius: 8px; }
 .lg__footerLink--strong { font-weight: 700; }
 
 /* Secondary destinations. A disclosure rather than seven links in a row, which
    wrapped badly on a 320px phone. */
 .lg__more { position: relative; display: inline-flex; }
-.lg__moreToggle::after { content: ' ▾'; color: #9d9d9d; }
+.lg__moreToggle::after { content: ' ▾'; color: var(--text-3); }
 .lg__moreToggle[aria-expanded='true']::after { content: ' ▴'; }
 .lg__moreList {
   position: absolute;
@@ -279,20 +276,20 @@
   margin: 0;
   padding: 8px;
   min-width: 200px;
-  background: #1f1f1f;
-  border: 1px solid #4a4a4a;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-md);
   text-align: left;
 }
 .lg__moreList li { margin: 0; }
 .lg__moreList .lg__footerLink { display: flex; width: 100%; padding: 0 10px; }
 
 .lg__powered {
-  color: #9d9d9d;
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--text-xs);
   font-weight: 500;
-  text-align: center;
+  text-align: left;
   letter-spacing: 0.2px;
   margin-top: -8px;
 }
@@ -306,10 +303,10 @@
   width: 100%;
   margin-top: 18px;
   padding: 12px 16px;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: #202223;
-  color: #c4a574;
+  background: var(--surface);
+  color: var(--primary);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -318,8 +315,8 @@
 }
 .lg__deviceToggle:hover {
   border-color: #8a764d;
-  background: #2a2c2e;
-  color: #d4b584;
+  background: var(--surface-2);
+  color: var(--primary-strong);
 }
 
 /* Help overlay body. The dialog chrome itself comes from components/ui/Modal,
@@ -332,34 +329,39 @@
    perfect in dark mode, because that hex was chosen for the dark palette. */
 .lg__help { display: flex; flex-direction: column; gap: 18px; }
 .lg__help section { margin: 0; }
-.lg__help h3 { margin: 0 0 6px 0; color: var(--text-1); font-size: 15px; font-family: 'Fraunces', serif; font-weight: 700; }
+.lg__help h3 { margin: 0 0 6px 0; color: var(--text-1); font-size: 15px; font-family: var(--font-display); font-weight: 700; }
 .lg__help p { margin: 0; color: var(--text-2); font-size: 14px; line-height: 1.6; }
 .lg__help strong { color: var(--text-1); }
 .lg__helpMail {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: 48px;
   color: var(--primary);
   font-weight: 700;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
 .lg__helpMail:hover { color: var(--primary-strong); }
-.lg__helpMail:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 4px; }
-.lg__helpHours { font-size: 13px; color: var(--text-2); }
-.lg__help .lg__helpNote { margin-top: 8px; font-size: 12px; color: var(--text-2); }
+.lg__helpMail:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; border-radius: 8px; }
+.lg__helpHours { font-size: var(--text-sm); color: var(--text-3); }
+.lg__helpNote { margin-top: 8px !important; font-size: var(--text-xs); color: var(--text-3); }
 .lg__helpMore {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: 48px;
   color: var(--primary);
   font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .lg__helpMore:hover { color: var(--primary-strong); }
-.lg__helpMore:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 4px; }
+.lg__helpMore:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; border-radius: 8px; }
 
 @media (max-width: 480px) {
   .lg__box { padding: 32px 24px; }
 }
+
+.lg__link, .lg__back, .lg__stay { min-height:48px; display:inline-flex; align-items:center; }
+.lg__input { min-width:0; }
+.lg__passwordWrap .lg__input { padding-right:60px; }
+.lg__powered { text-align:left; }

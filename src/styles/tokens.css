@@ -9,13 +9,13 @@
 
 :root {
   /* Typography — Inter for everything, no decorative serif */
-  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-ui: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', monospace;
 
-  --text-xs: 0.72rem;
-  --text-sm: 0.8rem;
-  --text-base: 0.9rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
   --text-md: 1rem;
   --text-lg: 1.15rem;
   --text-xl: 1.45rem;
@@ -37,15 +37,15 @@
   --r-sm: 6px;
   --r-md: 8px;
   --r-lg: 10px;
-  --r-xl: 14px;
+  --r-xl: 10px;
   --r-full: 999px;
 
   /* Motion */
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: ease;
+  --ease-spring: ease;
   --dur-fast: 150ms;
-  --dur-med: 260ms;
-  --dur-slow: 420ms;
+  --dur-med: 180ms;
+  --dur-slow: 180ms;
 
   /* Z scale */
   --z-nav: 100;
@@ -57,8 +57,8 @@
   --brand-500: #7a5230;
   --brand-400: #96703f;
   --brand-300: #b8956b;
-  --brand-grad: linear-gradient(135deg, #6b4a2b 0%, #96703f 55%, #b8956b 100%);
-  --brand-grad-soft: linear-gradient(135deg, rgba(122, 82, 48, 0.08), rgba(150, 112, 63, 0.05));
+  --brand-grad: var(--primary);
+  --brand-grad-soft: var(--primary-soft);
 }
 
 /* ── Light theme — clean white workspace ─────────────────────── */
@@ -71,12 +71,12 @@
   --surface: #ffffff;
   --surface-2: #f8f9fa;
   --surface-3: #eceef0;
-  --surface-glass: rgba(255, 255, 255, 0.92);
+  --surface-glass: #ffffff;
   --surface-input: #ffffff;
 
   --text-1: #1a1d21;
   --text-2: #495057;
-  --text-3: #868e96;
+  --text-3: #626b73;
   --text-invert: #ffffff;
 
   --border: #dee2e6;
@@ -93,9 +93,10 @@
 
   --success: #2b8a3e;
   --success-soft: rgba(43, 138, 62, 0.09);
-  --warning: #e67700;
+  --warning: #995000;
   --warning-soft: rgba(230, 119, 0, 0.09);
   --danger: #c92a2a;
+  --on-danger: #ffffff;
   --danger-soft: rgba(201, 42, 42, 0.09);
   --info: #364fc7;
   --info-soft: rgba(54, 79, 199, 0.09);
@@ -108,9 +109,9 @@
   --chart-grid: #e9ecef;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.08), 0 12px 36px rgba(0, 0, 0, 0.1);
-  --shadow-glow: 0 0 0 1px rgba(122, 82, 48, 0.12), 0 4px 16px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --shadow-glow: 0 2px 8px rgba(0, 0, 0, 0.08);
 
   --scrim: rgba(0, 0, 0, 0.45);
   --nav-active-bg: rgba(122, 82, 48, 0.08);
@@ -125,12 +126,12 @@
   --surface: #212529;
   --surface-2: #2b2f33;
   --surface-3: #343a40;
-  --surface-glass: rgba(33, 37, 41, 0.92);
+  --surface-glass: #212529;
   --surface-input: #2b2f33;
 
   --text-1: #f1f3f5;
   --text-2: #ced4da;
-  --text-3: #868e96;
+  --text-3: #abb2b9;
   --text-invert: #1a1d21;
 
   --border: #343a40;
@@ -150,6 +151,7 @@
   --warning: #ffc078;
   --warning-soft: rgba(255, 192, 120, 0.12);
   --danger: #ff8787;
+  --on-danger: #1a1d21;
   --danger-soft: rgba(255, 135, 135, 0.12);
   --info: #91a7ff;
   --info-soft: rgba(145, 167, 255, 0.12);
@@ -161,11 +163,14 @@
   --chart-5: #da77f2;
   --chart-grid: #2b2f33;
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.45), 0 12px 36px rgba(0, 0, 0, 0.5);
-  --shadow-glow: 0 0 0 1px rgba(184, 149, 107, 0.18), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --shadow-glow: 0 2px 8px rgba(0, 0, 0, 0.08);
 
   --scrim: rgba(0, 0, 0, 0.6);
   --nav-active-bg: rgba(184, 149, 107, 0.1);
 }
+
+/* Compatibility for settings screens using the original token names. */
+:root { --text: var(--text-1); --text-muted: var(--text-3); --surface-hover: var(--surface-2); --brand: var(--primary); }

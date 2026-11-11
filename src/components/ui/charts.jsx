@@ -381,14 +381,14 @@ export function RankedBars({ data = [], color = 'var(--chart-1)', formatValue, m
   const max = Math.max(1, ...items.map((d) => Number(d.value) || 0));
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, minWidth: 0 }}>
       {items.map((d, i) => (
         <div key={i}>
           <div className="flex-between" style={{ marginBottom: 4, fontSize: 'var(--text-sm)' }}>
-            <span style={{ color: 'var(--text-2)', fontWeight: 550, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+            <span style={{ color: 'var(--text-2)', fontWeight: 550, overflowWrap: 'anywhere', minWidth: 0 }}>
               {d.label}
             </span>
-            <span className="num" style={{ color: 'var(--text-1)', fontWeight: 650, flexShrink: 0 }}>
+            <span className="num" style={{ color: 'var(--text-1)', fontWeight: 650, minWidth: 0, overflowWrap: 'anywhere' }}>
               {formatValue ? formatValue(d.value) : d.value.toLocaleString()}
               {d.secondary ? <span style={{ color: 'var(--text-3)', fontWeight: 450 }}> · {d.secondary}</span> : null}
             </span>

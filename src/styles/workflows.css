@@ -24,8 +24,8 @@
 .operations { margin-bottom:var(--sp-5); }
 .operations .workflow-toolbar:last-child { margin-bottom:0; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:3px solid var(--primary); outline-offset:3px; }
-.shell button, .modal-panel button, .btn, .seg__btn, .input, .select { min-height:44px; }
-.shell .btn--icon, .modal-panel .btn--icon { min-width:44px; }
+.shell button, .modal-panel button, .btn, .seg__btn, .input, .select { min-height:48px; }
+.shell .btn--icon, .modal-panel .btn--icon { min-width:48px; }
 .shell__main, .shell__content, .modal-panel { min-width:0; }
 .modal-panel { overflow-wrap:anywhere; }
 .menu__cat .menu__grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); }
@@ -58,3 +58,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation-duration:0.01ms !important; transition-duration:0.01ms !important; } }
 /* Native button defaults must not turn operational values black in dark mode. */
 .shell .inv-item, .shell .ord-card { color:var(--text-1); }
+
+.ledger__filters > div { min-width:0; max-width:100%; }
+.ledger__filters .input, .ledger__filters .select { width:100%; }

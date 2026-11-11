@@ -130,7 +130,7 @@ function ItemModal({ mode, branchId, category, itemKey, item, categories, onClos
         <button
           type="button"
           className="menu-item__img"
-          style={{ borderRadius: 'var(--r-md)', border: '1.5px dashed var(--border-strong)', cursor: 'pointer', overflow: 'hidden', width: '100%' }}
+          style={{ borderRadius: 'var(--r-md)', border: '1px dashed var(--border-strong)', aspectRatio: 'auto', height: 112, cursor: 'pointer', overflow: 'hidden', width: '100%' }}
           onClick={() => fileRef.current?.click()}
           aria-label="Upload item photo"
         >

@@ -284,17 +284,17 @@ export default function AnalyticsPage() {
 
           {/* ── Period KPIs ── */}
           <div className="ana__kpis">
-            <div className="card kpi rise-1">
+            <div className="ana__metric">
               <div className="kpi__top"><span className="kpi__label">Revenue · {view.label}</span><span className="kpi__icon"><Banknote size={17} /></span></div>
               <div className="kpi__value"><AnimatedNumber value={view.metrics.revenue} format={peso} /></div>
               <div className="kpi__meta">{view.deltas && <StatDelta delta={view.deltas.revenue} label={`vs ${view.compareLabel}`} />}</div>
             </div>
-            <div className="card kpi rise-2">
+            <div className="ana__metric">
               <div className="kpi__top"><span className="kpi__label">Orders · {view.label}</span><span className="kpi__icon"><ReceiptText size={17} /></span></div>
               <div className="kpi__value"><AnimatedNumber value={view.metrics.orders} /></div>
               <div className="kpi__meta">{view.deltas && <StatDelta delta={view.deltas.orders} label={`vs ${view.compareLabel}`} />}</div>
             </div>
-            <div className="card kpi rise-3">
+            <div className="ana__metric">
               <div className="kpi__top"><span className="kpi__label">Avg Order Value</span><span className="kpi__icon"><Gauge size={17} /></span></div>
               <div className="kpi__value"><AnimatedNumber value={view.metrics.averageOrderValue} format={peso} /></div>
               <div className="kpi__meta">{view.deltas && <StatDelta delta={view.deltas.aov} label={`vs ${view.compareLabel}`} />}</div>
