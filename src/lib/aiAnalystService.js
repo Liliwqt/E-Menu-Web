@@ -1,6 +1,6 @@
 import { backendFetch } from './backendFetch';
 import { aiSession } from './aiSession.js';
-import { describeAiFailure } from './aiFailure';
+import { aiRefusalError, describeAiFailure } from './aiFailure';
 import { readAiErrorDetail } from './aiErrorDetail';
 import { canUseAiMode } from './planFeatures';
 
@@ -29,9 +29,7 @@ export async function generateAIAnalysis(analyticsData, branchId, forceRefresh =
       // Never log or display arbitrary provider/backend bodies. The helper is bounded to known safe messages.
       const detail = readAiErrorDetail(await response.json().catch(() => null));
       console.error('[AI Analysis] request refused', { status: response.status, requestId, mode });
-      const error = new Error(describeAiFailure({ status: response.status, detail }));
-      error.retryWithNewId = [400, 401, 403, 422, 429].includes(response.status);
-      throw error;
+      throw aiRefusalError(response.status, detail);
     }
     const data = await response.json();
     if (data.mode !== mode || !data.analysis || typeof data.analysis !== 'object') throw new Error('The AI response could not be read.');

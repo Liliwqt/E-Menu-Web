@@ -8,6 +8,7 @@ from touchorders_core.api.orders import FirebaseOrderService
 from touchorders_core.api.payments import FirebasePaymentService, PayMongoCheckout, PayMongoClient, verify_paymongo_signature
 from touchorders_core.api.routes.payments import QrCheckoutRequest
 COMPANY="company-checkout"; BRANCH="branch-checkout"; UID="device-one"; OWNER="owner-one"
+QR_IMAGE="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII="
 
 class MemoryReference:
     def __init__(self, database, path): self.database, self.path = database, path
@@ -48,16 +49,33 @@ class MemoryDatabase:
 
 class FakeGateway:
     mode="live"
-    def __init__(self): self.state="awaiting_payment"; self.raise_on_create=False; self.creates=0; self.refund_state="succeeded"
+    def __init__(self):
+        self.state="awaiting_next_action"; self.raise_on_create=False; self.creates=0; self.refund_state="succeeded"
+        self.intents={}; self.refunds=[]; self.refund_calls=0
     def create_qr_checkout(self,**kwargs):
         self.creates+=1
         if self.raise_on_create: raise RuntimeError("provider down")
-        return PayMongoCheckout("pi_test","pm_test","data:image/png;base64,cXJwaA==",kwargs["expires_at"])
+        key=(kwargs['order_id'], kwargs['attempt'])
+        intent_id=next((k for k,v in self.intents.items() if v['key']==key), None)
+        intent_id=intent_id or ("pi_test" if not self.intents else f"pi_test_{len(self.intents)+1}")
+        self.intents[intent_id]={'key':key, 'amount':kwargs['amount_centavos'], 'metadata':kwargs['metadata']}
+        callback=kwargs.get('checkpoint', lambda **facts: None)
+        callback(providerIntentId=intent_id)
+        callback(providerPaymentMethodId='pm_test')
+        callback(attachStartedAt=kwargs['expires_at']-300000)
+        return PayMongoCheckout(intent_id,"pm_test",QR_IMAGE,kwargs["expires_at"])
     def retrieve_intent(self,**kwargs):
-        payments=[{"id":"pay_test"}] if self.state=="succeeded" else []
-        return {"data":{"attributes":{"status":self.state,"payments":payments}}}
+        record=self.intents[kwargs['intent_id']]
+        payments=[{"id":"pay_test", 'attributes': {'amount': record['amount'], 'currency':'PHP', 'livemode':True,
+                  'status':'paid', 'payment_intent_id':kwargs['intent_id'], 'refunds':copy.deepcopy(self.refunds)}}] if self.state=="succeeded" else []
+        return {"data":{'id':kwargs['intent_id'], "attributes":{"status":self.state,"payments":payments,
+            'amount':record['amount'], 'currency':'PHP', 'livemode':True, 'metadata':record['metadata']}}}
     def create_refund(self,**kwargs):
-        return {"data":{"id":"ref_test","attributes":{"status":self.refund_state}}}
+        self.refund_calls+=1
+        record={'id':'ref_test','attributes':{'status':self.refund_state,'amount':kwargs['amount_centavos'],
+                'payment_id':kwargs['payment_id'],'currency':'PHP','livemode':True}}
+        self.refunds=[record]
+        return {'data':record}
     def verify_merchant(self,**kwargs):
         return {"activation":"activated","relationshipId":"mr_demo"}
 
@@ -76,7 +94,7 @@ def test_paymongo_qr_contract_uses_client_key_and_payment_method_expiry():
     responses=[
         {"data":{"id":"pi_test","attributes":{"client_key":"pi_test_client_secret"}}},
         {"data":{"id":"pm_test"}},
-        {"data":{"attributes":{"next_action":{"code":{"image_url":"data:image/png;base64,cXI="}}}}},
+        {"data":{"attributes":{"next_action":{"code":{"image_url":QR_IMAGE}}}}},
     ]
     def fake_request(method,path,**kwargs):
         calls.append((method,path,kwargs)); return responses.pop(0)
@@ -107,37 +125,34 @@ def test_verified_provider_state_finalizes_order_without_second_stock_change():
     assert result["status"]=="paid" and order["paymentMethod"]=="QRPH" and order["paymentStatus"]=="PAID_CONFIRMED"
     assert order["providerPaymentId"]=="pay_test" and stock(db)==1
 
-def test_provider_failure_or_expiry_restores_stock_exactly_once():
-    for mode in ("create_failure","expired"):
-        db,gateway,payments=service(); body=request()
-        if mode=="create_failure":
-            gateway.raise_on_create=True
-            with pytest.raises(RuntimeError): payments.start_checkout(uid=UID,body=body)
-        else:
-            payments.start_checkout(uid=UID,body=body); branch(db)["paymentReservations"][str(body.orderId)]["expiresAt"]=0
-            first=payments.checkout_status(uid=UID,company=COMPANY,branch=BRANCH,order_id=str(body.orderId))
-            second=payments.checkout_status(uid=UID,company=COMPANY,branch=BRANCH,order_id=str(body.orderId))
-            assert first["status"]==second["status"]=="expired"
-        assert stock(db)==2 and branch(db)["logs"]=={}
+def test_provider_confirmed_expiry_restores_stock_exactly_once():
+    db,gateway,payments=service(); body=request()
+    payments.start_checkout(uid=UID,body=body)
+    branch(db)["paymentReservations"][str(body.orderId)]["expiresAt"]=1
+    gateway.state='awaiting_payment_method'
+    first=payments.checkout_status(uid=UID,company=COMPANY,branch=BRANCH,order_id=str(body.orderId))
+    second=payments.checkout_status(uid=UID,company=COMPANY,branch=BRANCH,order_id=str(body.orderId))
+    assert first["status"]==second["status"]=="expired"
+    assert stock(db)==2 and branch(db)["logs"]=={}
 
-def test_failed_checkout_can_retry_with_a_new_provider_attempt():
+def test_uncertain_checkout_can_retry_without_a_new_provider_attempt():
     db,gateway,payments=service(); body=request(); gateway.raise_on_create=True
-    with pytest.raises(RuntimeError): payments.start_checkout(uid=UID,body=body)
-    assert stock(db)==2
-    assert branch(db)["paymentReservations"][str(body.orderId)]["status"]=="failed"
+    assert payments.start_checkout(uid=UID,body=body)['status']=='creating'
+    assert stock(db)==1
     gateway.raise_on_create=False
+    db.data['paymentReservationIndex'][str(body.orderId)]['nextAttemptAt']=0
     result=payments.start_checkout(uid=UID,body=body)
     reservation=branch(db)["paymentReservations"][str(body.orderId)]
     assert result["status"]=="awaiting_payment" and result["qrImage"]
-    assert reservation["attempt"]==2 and gateway.creates==2 and stock(db)==1
+    assert reservation["attempt"]==1 and gateway.creates==2 and stock(db)==1
 
 
 def test_qr_payload_is_deleted_after_verified_payment():
     db,gateway,payments=service(); body=request(); payments.start_checkout(uid=UID,body=body)
     gateway.state="succeeded"
     payments.checkout_status(uid=UID,company=COMPANY,branch=BRANCH,order_id=str(body.orderId))
-    assert db.data["paymentCheckoutSecrets"][str(body.orderId)] is None
-    assert db.data["paymentIntentIndex"]["pi_test"] is None
+    assert str(body.orderId) not in db.data["paymentCheckoutSecrets"]
+    assert "pi_test" not in db.data["paymentIntentIndex"]
 
 
 def test_qr_checkout_enforces_provider_minimum_without_reserving_stock():
@@ -194,8 +209,8 @@ def test_failed_refund_stays_retryable_and_does_not_change_paid_order():
 
 def test_background_sweep_reconciles_provider_before_releasing_expired_stock():
     db,gateway,payments=service(); body=request(); payments.start_checkout(uid=UID,body=body)
-    branch(db)["paymentReservations"][str(body.orderId)]["expiresAt"]=0
-    db.data["paymentReservationIndex"][str(body.orderId)]["expiresAt"]=0
+    branch(db)["paymentReservations"][str(body.orderId)]["expiresAt"]=1
+    db.data["paymentReservationIndex"][str(body.orderId)]["expiresAt"]=1
     gateway.state="succeeded"
     assert payments.sweep_expired()==1
     assert branch(db)["logs"][str(body.orderId)]["paymentStatus"]=="PAID_CONFIRMED"
@@ -226,8 +241,13 @@ def test_verified_legacy_event_requires_provider_intent_scope(metadata_matches):
     db.data['paymentConnectionIndex'] = {'opaque-hook': {'companyId': COMPANY, 'accountId': 'org_child', 'mode': 'live'}}
     index = db.data['paymentIntentIndex']['pi_test']
     index.pop('mode'); index.pop('accountId')
-    gateway.retrieve_intent = lambda **kwargs: {'data': {'id': 'pi_test', 'attributes': {'livemode': True,
-        'metadata': {'company_id': COMPANY if metadata_matches else 'company-other', 'branch_id': BRANCH, 'order_id': str(body.orderId)}}}}
+    gateway.state='succeeded'
+    original=gateway.retrieve_intent
+    def legacy_intent(**kwargs):
+        payload=original(**kwargs)
+        payload['data']['attributes']['metadata']['company_id']=COMPANY if metadata_matches else 'company-other'
+        return payload
+    gateway.retrieve_intent=legacy_intent
     raw = json.dumps({'data': {'id': 'evt_legacy', 'attributes': {'type': 'payment.paid', 'livemode': True,
         'data': {'id': 'pay_test', 'attributes': {'payment_intent_id': 'pi_test'}}}}}).encode()
     stamp = str(int(time.time()))

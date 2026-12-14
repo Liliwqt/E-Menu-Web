@@ -35,8 +35,8 @@ export function cancelMerchantInvitation(companyId, branchId, options = {}) {
   });
 }
 
-export function refundQrOrder({ companyId, branchId, orderId, reason = 'requested_by_customer' }) {
+export function refundQrOrder({ companyId, branchId, orderId, reason = 'requested_by_customer' }, options = {}) {
   return paymentRequest('/api/payments/refunds', {
-    method: 'POST', body: JSON.stringify({ companyId, branchId, orderId, reason }),
+    ...options, method: 'POST', body: JSON.stringify({ companyId, branchId, orderId, reason }),
   });
 }

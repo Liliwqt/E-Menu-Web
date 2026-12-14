@@ -1,4 +1,3 @@
-import { aiSession } from '../../lib/aiSession.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Sparkles, SendHorizonal, X, Sunrise, SearchCheck, FlaskConical, Radio } from 'lucide-react';
@@ -105,9 +104,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
   const { branchId, aiAnalyticsData, hasOrders } = useBranchData();
   const { billing } = useSubscription();
   const [inputMode, setInputMode] = useState('opschat');
-  const chatScope = { uid: user?.uid, companyId: workspace?.companyId, branchId, plan: billing?.plan, periodStartAt: billing?.periodStartAt };
-  const [messages, setMessages] = useState(() => aiSession.getChat(chatScope));
-  useEffect(() => { aiSession.setChat(chatScope, messages); }, [messages]);
+  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const pendingRef = useRef(false);
@@ -290,7 +287,6 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
           <input
             ref={inputRef}
             className="input"
-            maxLength={2000}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}

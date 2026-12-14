@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAiSession, clearLegacyAiStorage } from './aiSession.js';
 import { createBackendTransport } from './backendTransport.js';
-import { describeAiFailure } from './aiFailure.js';
+import { aiRefusalError, describeAiFailure } from './aiFailure.js';
 
 function deferred() {
   let resolve;
@@ -95,9 +95,16 @@ test('chat reopens from scoped memory and is cleared on access or identity chang
   session.reset(active); assert.deepEqual(session.getChat(expected), []);
 });
 
-test('confirmed rejections allow a deliberate retry with a fresh request ID', async () => {
-  const session = createAiSession(); session.reset(scope); let original;
-  await assert.rejects(session.run('quota', async ({ requestId }) => { original = requestId; const error = new Error('quota'); error.retryWithNewId = true; throw error; }));
-  const next = await session.run('quota', async ({ requestId }) => requestId);
-  assert.notEqual(next, original);
+test('only confirmed refusals allow a deliberate retry with a fresh request ID', async () => {
+  const session = createAiSession(); session.reset(scope);
+  for (const status of [400, 401, 403, 422, 429, 409, 500, 503]) {
+    let original;
+    await assert.rejects(session.run('report', async ({ requestId }) => {
+      original = requestId;
+      throw aiRefusalError(status, 'PRIVATE_CANARY');
+    }), error => !error.message.includes('PRIVATE_CANARY'));
+    const next = await session.run('report', async ({ requestId }) => requestId);
+    if (status === 409 || status >= 500) assert.equal(next, original, String(status));
+    else assert.notEqual(next, original, String(status));
+  }
 });

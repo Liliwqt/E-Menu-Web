@@ -341,8 +341,8 @@
     right: 0;
     bottom: 0;
     z-index: var(--z-nav);
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     background: var(--surface);
     border-top: 1px solid var(--border);
     padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
@@ -467,7 +467,8 @@
 .shell__mobileTitle { font-size: var(--text-md); min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .shell__mobileActions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .shell__mobileHeader > .branch-switcher { flex-basis: 100%; min-width: 0; }
-.shell__bottomItem { overflow-wrap: anywhere; justify-content: center; min-width: 0; }
+/* Wrap whole destinations at larger text sizes. AppShell reserves the measured height. */
+.shell__bottomItem { flex: 1 0 0; min-width: max(48px, 3.1rem); white-space: nowrap; justify-content: center; }
 .branch-switcher__option, .branch-switcher__add, .branch-switcher__close, .kr__close { min-height: 48px; }
 .branch-switcher__close, .kr__close { min-width: 48px; }
 .branch-switcher__trigger--compact strong { display: inline; }

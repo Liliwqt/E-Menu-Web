@@ -6,6 +6,7 @@ import { excludeOrderFromAnalytics, includeOrderInAnalytics } from '../lib/analy
 import { clearAnalysisCache } from '../lib/aiAnalystService';
 import { formatCurrency } from '../lib/statisticsUtils';
 import { CAP } from '../lib/permissions';
+import { orderPayment } from '../lib/orderPayment';
 import { getItems, orderTotal } from './OrdersPage';
 import '../styles/orders.css';
 
@@ -55,6 +56,7 @@ export default function HistoryPage() {
       if (toMs && t > toMs) return false;
       if (!q) return true;
       return String(log.orderNum).toLowerCase().includes(q)
+        || String(log.orderNumber || '').toLowerCase().includes(q)
         || String(log.customerName || '').toLowerCase().includes(q)
         || getItems(log).some((it) => String(it.name || '').toLowerCase().includes(q));
     });
@@ -97,9 +99,9 @@ export default function HistoryPage() {
         <div className="flex gap-2" style={{ alignItems: 'flex-start' }}>
           <Info size={16} style={{ color: 'var(--primary)', flexShrink: 0, marginTop: 3 }} />
           <p className="card-sub" style={{ margin: 0 }}>
-            The ledger is the audit trail behind your analytics.{' '}
+            Order value includes unpaid and unverified orders. Excluding an order changes analytics, not its payment status.{' '}
             {canCorrect
-              ? 'Excluding an order (duplicate, test, training) leaves it off every analytics total without deleting it — the record stays here, who excluded it and why are recorded, and you can restore it anytime.'
+              ? 'Choose a reason to exclude an order. You can restore it later.'
               : 'Your role can read it, but corrections are made by a branch manager or the business owner.'}
           </p>
         </div>
@@ -134,7 +136,7 @@ export default function HistoryPage() {
 
       <div className="flex-between rise-2" style={{ marginBottom: 'var(--sp-3)', flexWrap: 'wrap' }}>
         <span className="card-sub">{filtered.length} order{filtered.length === 1 ? '' : 's'} shown</span>
-        <span className="pill pill--brand num">Counted revenue: {peso(includedTotal)}</span>
+        <span className="pill pill--brand num">Included order value: {peso(includedTotal)}</span>
       </div>
 
       {filtered.length === 0 ? (
@@ -152,16 +154,18 @@ export default function HistoryPage() {
                 <th>When</th>
                 <th>Items</th>
                 <th>Total</th>
-                <th>Status</th>
+                <th>Payment</th>
+                <th>Record</th>
                 <th>Analytics</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((log) => {
+                const payment = orderPayment(log);
                 const excluded = log.analyticsExcluded === true;
                 return (
                   <tr key={`${log.archiveStatus}-${log.orderNum}`} className={excluded ? 'ledger__excluded' : ''}>
-                    <td className="num" style={{ fontWeight: 700, color: 'var(--text-1)' }}>#{log.orderNum}</td>
+                    <td className="num" style={{ fontWeight: 700, color: 'var(--text-1)' }}>#{log.orderNumber || log.orderNum}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {ts(log) ? new Date(ts(log)).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'}
                     </td>
@@ -171,9 +175,8 @@ export default function HistoryPage() {
                       </span>
                     </td>
                     <td className="num" style={{ fontWeight: 650 }}>{peso(orderTotal(log))}</td>
-                    <td>
-                      <span className={`pill ${log.archiveStatus === 'Active' ? 'pill--success' : 'pill--neutral'}`}>{log.archiveStatus}</span>
-                    </td>
+                    <td className="ledger__payment"><span className={`pill pill--${payment.tone}`}>{payment.label}</span></td>
+                    <td>{log.archiveStatus}</td>
                     <td>
                       {!canCorrect ? (
                         <span className="muted">{excluded ? 'Excluded' : 'Counted'}</span>

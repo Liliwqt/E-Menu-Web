@@ -6,7 +6,11 @@
 .pay-settings .sub__trial { display: grid; gap: 8px; background: var(--success-soft); border-color: var(--success); color: var(--text-1); }
 .pay-settings .sub__trial.is-ending { background: var(--warning-soft); border-color: var(--warning); }
 .pay-settings__panel { margin-block: 24px; max-width: 900px; min-width: 0; }
-.pay-settings__form { display: grid; gap: 12px; margin-top: 20px; font-size: 1rem; }
+.pay-settings__form { display: grid; gap: 12px; margin-top: 20px; font-size: 1rem; color: var(--text-1); line-height: 1.6; }
+.pay-settings__form p { overflow-wrap: anywhere; }
+.pay-settings__form .btn { min-height: 48px; white-space: normal; }
+.pay-settings__form .btn:disabled { opacity: 1; background: var(--surface-3); color: var(--text-2); border-color: var(--border); box-shadow: none; }
+.modal-panel:has(.pay-settings__form) .btn--icon { min-width: 48px; min-height: 48px; flex-shrink: 0; }
 .pay-settings__form input:not([type=radio]):not([type=checkbox]),
 .pay-settings__invitation input { width: 100%; min-height: 48px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text-1); font: inherit; }
 .pay-settings__form fieldset { display: grid; gap: 10px; border: 0; padding: 0; }

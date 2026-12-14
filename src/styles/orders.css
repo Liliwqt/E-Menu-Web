@@ -6,16 +6,14 @@
   gap: var(--sp-4);
 }
 
-.ord-card { padding: var(--sp-5); display: grid; gap: var(--sp-3); text-align: left; cursor: pointer; align-content: start; }
+.ord-card { padding: var(--sp-5); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); text-align: left; cursor: pointer; align-content: start; }
 
 .ord-card__head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .ord-card__customer {
   font-weight: 700;
   font-size: var(--text-md);
   color: var(--text-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .ord-card__num { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-3); margin-top: 2px; }
 .ord-card__total { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 700; flex-shrink: 0; }
@@ -31,7 +29,28 @@
   margin-bottom: var(--sp-4);
 }
 
-.ledger__excluded td { opacity: 0.5; text-decoration: line-through; }
-.ledger__excluded td:last-child { text-decoration: none; opacity: 1; }
+.ord-review { border-block: 1px solid var(--border); margin-bottom: var(--sp-4); overflow-wrap: anywhere; font-size: var(--text-md); }
+.ord-review summary { padding-block: 12px; min-height: 48px; font-weight: 650; cursor: pointer; }
+.ord-review p { color: var(--text-2); font-size: var(--text-sm); }
+.ord-review dl { margin: var(--sp-3) 0; }
+.ord-review dl > div, .ord-review dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--sp-4);
+  justify-content: space-between;
+}
+.ord-review dl > div { padding-block: 10px; }
+.ord-review dt { flex: 1 1 18rem; }
+.ord-review dl > div + div { border-top: 1px solid var(--border); }
+.ord-review dd { flex: 1 1 16rem; min-width: 0; margin: 0; font-variant-numeric: tabular-nums; }
+.ord-review strong { font-weight: 650; }
+
+.ord-detail { display: grid; gap: var(--sp-3); overflow-wrap: anywhere; }
+.ord-detail .flex-between, .ord-card__head { flex-wrap: wrap; }
+.ord-card__head > :first-child { flex: 1 1 10rem; }
+.ord-card__num { overflow-wrap: anywhere; }
+.ord-payment-filter { min-height: 48px; min-width: 0; width: 100%; }
+.ledger__payment { min-width: 150px; }
+.ledger__excluded td:not(:last-child, .ledger__payment) { color: var(--text-3); text-decoration: line-through; }
 
 @media (max-width: 560px) { .ord__grid { grid-template-columns: 1fr; } }

@@ -18,6 +18,7 @@ from touchorders_core import __version__
 from touchorders_core.api.auth import IdentityVerifier
 from touchorders_core.api.routes.ai import router as ai_router
 from touchorders_core.api.routes.orders import router as orders_router
+from touchorders_core.api.routes.manual_qr import router as manual_qr_router
 from touchorders_core.api.routes.payments import router as payments_router
 from touchorders_core.api.routes.lifecycle import router as lifecycle_router
 from touchorders_core.llm.gateway import LLMGateway
@@ -72,7 +73,7 @@ def create_app(
 
             async def sweep() -> None:
                 while True:
-                    for operation in (payment_service.sweep_expired, payment_service.onboarding.sweep):
+                    for operation in (payment_service.sweep_expired, payment_service.sweep_refunds, payment_service.onboarding.sweep):
                         try:
                             await run_in_threadpool(operation)
                         except Exception as exc:
@@ -117,13 +118,6 @@ def create_app(
         description="Deterministic restaurant operations core with schema-constrained AI edges.",
         lifespan=lifespan,
     )
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=runtime_settings.cors_origins_list,
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Firebase-AppCheck"],
-        allow_credentials=False,
-    )
     app.state.gateway = gateway
     app.state.identity_verifier = identity_verifier
     app.state.entitlement_service = entitlement_service
@@ -135,40 +129,54 @@ def create_app(
     app.state.ai_runtime = AnalysisRuntime()
 
     @app.middleware("http")
-    async def bounded_ai_body(request: Request, call_next):
-        if request.url.path.startswith("/api/ai/"):
-            # Bound streaming/chunked bodies too, not only Content-Length.
-            chunks = []
-            size = 0
+    async def protect_api(request: Request, call_next):
+        path = request.url.path
+        if not path.startswith("/api/"):
+            return await call_next(request)
+        # Signed PayMongo webhooks and manual QR uploads enforce their own streaming limits.
+        if request.method == "POST" and not path.startswith("/api/payments/paymongo/"):
+            is_ai = path.startswith("/api/ai/")
+            limit = 65536 if is_ai else 524288  # Allow 99 order lines even with escaped Unicode.
+            body = bytearray()
             async for chunk in request.stream():
-                size += len(chunk)
-                if size > 65536:
+                if len(body) + len(chunk) > limit:
                     return JSONResponse(
                         status_code=413,
-                        content={"detail": "AI request exceeds 64 KiB"},
+                        content={"detail": "AI request exceeds 64 KiB" if is_ai else "Request exceeds 512 KiB"},
                         headers={"Cache-Control": "no-store"},
                     )
-                chunks.append(chunk)
-            request._body = b"".join(chunks)
+                body.extend(chunk)
+            request._body = bytes(body)
         response = await call_next(request)
-        if request.url.path.startswith("/api/ai/"):
-            response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "no-store"
         return response
+
+    # Register last so allowed portal origins can also read early 413 responses.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=runtime_settings.cors_origins_list,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "X-Firebase-AppCheck"],
+        allow_credentials=False,
+    )
 
     @app.exception_handler(RequestValidationError)
     async def safe_validation(request: Request, error: RequestValidationError):
+        if request.url.path.startswith("/api/payments/manual-qr"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid manual QR fields or image size"},
+                                headers={"Cache-Control": "no-store"})
         if request.url.path.startswith("/api/ai/"):
             return JSONResponse(
                 status_code=422,
                 content={"detail": "Invalid AI request fields"},
                 headers={"Cache-Control": "no-store"},
             )
-        from fastapi.exception_handlers import request_validation_exception_handler
-
-        return await request_validation_exception_handler(request, error)
+        # FastAPI's default detail can include the entire submitted order or account data.
+        return JSONResponse(status_code=422, content={"detail": "Invalid request fields"})
 
     app.include_router(ai_router)
     app.include_router(orders_router)
+    app.include_router(manual_qr_router)
     app.include_router(payments_router)
     app.include_router(lifecycle_router)
 

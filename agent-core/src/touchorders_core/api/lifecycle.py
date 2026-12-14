@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import time
 import uuid
 import zipfile
@@ -24,7 +25,7 @@ from touchorders_core.api.orders import validate_branch_id
 
 DAY = 86_400_000
 BLOCKED = {"closing", "deleting", "deleted"}
-FINAL_PAYMENT = {"paid", "succeeded", "cancelled", "expired", "failed"}
+FINAL_PAYMENT = {"paid", "succeeded", "cancelled", "expired", "failed", "refunded"}
 LOGGER = logging.getLogger(__name__)
 PRIVATE_ROOTS = ("billingEntitlements", "subscriptionPayments", "premiumInsights", "aiUsage", "aiRequests", "paymentRefunds")
 
@@ -40,9 +41,12 @@ def add_months(value, count):
     return value
 
 
+ACTIVITY_FIELDS = ("categories", "inventory", "logs", "deletedLogs", "users", "kiosks", "inventoryHistory", "menuLogs")
+
+
 def activity_digest(branch):
     # Derived analytics and processor bookkeeping are deliberately excluded.
-    data = {k: branch.get(k) for k in ("categories", "inventory", "logs", "deletedLogs", "users", "kiosks", "inventoryHistory", "menuLogs")}
+    data = {k: branch.get(k) for k in ACTIVITY_FIELDS}
     def clean(value):
         if isinstance(value, dict):
             return {k: clean(v) for k, v in value.items() if k not in {
@@ -162,7 +166,7 @@ def purge_branch(root, company, branch, now, operator):
     for order_id, record in (((root.get("paymentRefunds") or {}).get(company) or {}).get(branch) or {}).items():
         if record.get("status") not in {"succeeded", "failed", "cancelled"}:
             root.setdefault("lifecyclePaymentHolds", {}).setdefault(company, {}).setdefault(branch, {})[order_id] = {
-                "orderId": order_id, "paymentId": record.get("paymentId", ""), "status": "unresolved",
+                "orderId": order_id, "paymentId": record.get("providerPaymentId", record.get("paymentId", "")), "status": "unresolved",
                 "operator": operator, "reason": "Unresolved provider refund", "reviewAt": now + 30 * DAY, "createdAt": now,
             }
     for order_id in (value.get("paymentReservations") or {}):
@@ -171,6 +175,11 @@ def purge_branch(root, company, branch, now, operator):
     for intent_id, record in list((root.get("paymentIntentIndex") or {}).items()):
         if record.get("companyId") == company and record.get("branchId") == branch:
             root["paymentIntentIndex"].pop(intent_id, None)
+    # Scope claims can also represent cancellation before a branch reservation existed.
+    for key in ("paymentCheckoutSecrets", "paymentReservationIndex"):
+        for order_id, record in list((root.get(key) or {}).items()):
+            if record.get("companyId") == company and record.get("branchId") == branch:
+                root[key].pop(order_id, None)
     for event_id, receipt in list((root.get("paymentWebhookEvents") or {}).items()):
         if receipt.get("companyId") == company and receipt.get("branchId") == branch:
             root["paymentWebhookEvents"].pop(event_id, None)
@@ -193,6 +202,17 @@ def purge_branch(root, company, branch, now, operator):
         purge_business_payments(root, company)
         root.pop(company, None)
         root.setdefault("deletionTombstones", {}).setdefault(company, {})["_business"] = {"deletedAt": now}
+
+
+def _validate_read_uid(uid):
+    # The Admin SDK turns path segments into REST URLs; reject escapes and query delimiters too.
+    if not isinstance(uid, str) or not re.fullmatch(r'[^.#$\[\]/\\?%\s\x00-\x1f\x7f]{1,128}', uid):
+        raise HTTPException(403, "Invalid user identifier")
+
+
+def _valid_scope_id(value, prefix):
+    return (isinstance(value, str) and len(value) <= 120 and value.startswith(prefix)
+            and re.fullmatch(r'[a-z0-9-]+', value[len(prefix):]) is not None)
 
 
 class LifecycleService:
@@ -223,14 +243,38 @@ class LifecycleService:
                         round((time.monotonic() - started)*1000))
 
     def status(self, uid, company, branch):
-        validate_branch_id(company, branch)
-        root = self.db.reference("/").get() or {}
-        if not member_role(root, company, branch, uid):
-            raise HTTPException(403, "Branch membership required")
-        value = ((root.get(company) or {}).get("branches") or {}).get(branch)
-        if not value:
+        _validate_read_uid(uid)
+        if not _valid_scope_id(company, 'company-') or not _valid_scope_id(branch, 'branch-'):
+            raise HTTPException(400, "Invalid branch")
+        path = f'{company}/branches/{branch}'
+
+        def require_member():
+            if self.db.reference(f'{company}/companyProfile/ownerUids/{uid}').get() is True:
+                return
+            role = self.db.reference(f'{path}/users/{uid}/role').get()
+            if role not in ('owner', 'manager', 'staff'):
+                raise HTTPException(403, "Branch membership required")
+
+        require_member()
+        lifecycle = self.db.reference(f'{path}/lifecycle').get() or {}
+        closing = self.db.reference(f'{company}/lifecycle/status').get() == 'closing'
+        value = {'lifecycle': lifecycle}
+        if 'activityDigest' not in lifecycle:
+            # Legacy records need the real digest, not a hash of empty activity.
+            keys = self.db.reference(path).get(shallow=True)
+            if isinstance(keys, dict):
+                for field in ACTIVITY_FIELDS:
+                    if field in keys:
+                        value[field] = self.db.reference(f'{path}/{field}').get()
+
+        # Scoped reads are not a snapshot. Check existence and membership again
+        # after any digest work, preserving the membership-first error order.
+        state = branch_state(value, self.clock())
+        keys = self.db.reference(path).get(shallow=True)
+        require_member()
+        if not isinstance(keys, dict) or not keys:
             raise HTTPException(404, "Branch not found")
-        return {**branch_state(value, self.clock()), "companyClosing": (root[company].get("lifecycle") or {}).get("status") == "closing"}
+        return {**state, "companyClosing": closing}
 
     def activity(self, uid, company, branch, kind="visit"):
         validate_branch_id(company, branch)
@@ -381,17 +425,44 @@ class LifecycleService:
     def download(self, uid, export_id):
         if not self.storage:
             raise HTTPException(503, "Export storage unavailable")
-        if not isinstance(export_id, str) or not all(c in "0123456789abcdef-" for c in export_id):
+        if not isinstance(export_id, str) or not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', export_id):
             raise HTTPException(400, "Invalid export identifier")
-        record = self.db.reference(f"lifecycleExports/{export_id}").get() or {}
-        if record.get("uid") != uid or record.get("expiresAt", 0) <= self.clock():
+        _validate_read_uid(uid)
+
+        def read_record():
+            value = self.db.reference(f'lifecycleExports/{export_id}').get()
+            if (not isinstance(value, dict) or value.get('uid') != uid or 'revokedAt' in value
+                    or type(value.get('expiresAt')) is not int or value['expiresAt'] <= self.clock()
+                    or not _valid_scope_id(value.get('companyId'), 'company-')):
+                raise HTTPException(404, "Export unavailable or expired")
+            return value
+
+        record = read_record()
+        # Only legacy single-branch records can omit branchIds. Never infer an
+        # export's contents from the branches that happen to remain today.
+        branch = record.get('branchId', '')
+        included = record.get('branchIds', [branch])
+        if (not isinstance(included, list) or not included
+                or not all(_valid_scope_id(key, 'branch-') for key in included)
+                or len(set(included)) != len(included) or (branch != '' and included != [branch])):
             raise HTTPException(404, "Export unavailable or expired")
-        root = self.db.reference("/").get() or {}
-        require_owner(root, record["companyId"], uid)
-        branches = (root[record["companyId"]].get("branches") or {})
-        if any(branch not in branches for branch in record.get("branchIds", [record.get("branchId")]) if branch):
-            raise HTTPException(404, "Export contains deleted records")
-        return self.storage.get(f"exports/{export_id}")
+        company = record['companyId']
+
+        def require_access():
+            if self.db.reference(f'{company}/companyProfile/ownerUids/{uid}').get() is not True:
+                raise HTTPException(403, "Only the business owner can perform this action")
+            branches = self.db.reference(f'{company}/branches').get(shallow=True)
+            if not isinstance(branches, dict) or any(key not in branches for key in included):
+                raise HTTPException(404, "Export contains deleted records")
+
+        require_access()
+        content = self.storage.get(f"exports/{export_id}")
+        # Storage and the database are not one snapshot. Recheck the original
+        # scope and require unchanged, unexpired metadata before releasing bytes.
+        require_access()
+        if read_record() != record:
+            raise HTTPException(404, "Export unavailable or expired")
+        return content
 
     def run(self, *, company=None, branch=None, dry_run=True, operator="scheduled-job"):
         if dry_run:

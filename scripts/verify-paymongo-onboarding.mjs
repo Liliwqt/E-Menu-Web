@@ -25,7 +25,7 @@ const profiles=(c,b,name) => ({
    branchProfile:{companyId:c,branchId:b,branchName:'Main',ownerUid:owner},
    users:{[owner]:{role:'owner'},manager:{role:'manager'},staff:{role:'staff'}},
    categories:{Drinks:{coffee:{name:'Coffee',price:100,available:true}}},
-   inventory:{Drinks:{coffee:{sizes:{Medium:{stock:2}}}}},
+   inventory:{Drinks:{coffee:{sizes:{Medium:{stock:2,productName:'Coffee'}}}}},
  }},
 });
 await api('', 'PUT', {[company]:profiles(company,branch,'Fixture Business'),[other]:profiles(other,second,'Other Business')});
@@ -162,6 +162,48 @@ try {
  assert.equal(await page.getByText('Connected',{exact:true}).count(),0);
  assert.equal(await page.getByRole('link',{name:'Continue on PayMongo'}).count(),0);
  check('Late response cannot replace another workspace payment state');
+ assert.deepEqual((await api(`${company}/branches/${branch}`)).logs,baseline.logs);
+ assert.deepEqual((await api(`${company}/branches/${branch}`)).inventory,baseline.inventory);
+ await page.unroute('**/api/payments/merchant/refresh');
+ await page.evaluate(()=>window.__payBusiness('company-checkout'));
+ await fixture('refund-ready');
+ await page.goto(`http://127.0.0.1:5189/payments/${branch}`);
+ await page.getByRole('button',{name:'Review full refund'}).waitFor();
+ await page.getByLabel('Order ID',{exact:true}).fill('11111111-1111-4111-8111-111111111111');
+ await page.getByRole('button',{name:'Review full refund'}).click();
+ const refundDialog=page.getByRole('dialog');
+ assert.ok(await refundDialog.getByText('Confirm full refund',{exact:true}).isVisible());
+ assert.equal(await refundDialog.getByRole('button',{name:'Request full refund'}).isDisabled(),true);
+ for(const width of [390,1280]) for(const theme of ['light','dark']) {
+   await page.setViewportSize({width,height:900});
+   await page.evaluate(value=>document.documentElement.setAttribute('data-theme',value),theme);
+   await page.waitForTimeout(350);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   assert.ok(await refundDialog.evaluate(panel=>{
+     const rgb=value=>value.match(/[\d.]+/g).slice(0,3).map(Number);
+     const light=color=>rgb(color).map(x=>{const s=x/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4;})
+       .reduce((total,v,i)=>total+v*[.2126,.7152,.0722][i],0);
+     const contrast=(a,b)=>(Math.max(light(a),light(b))+.05)/(Math.min(light(a),light(b))+.05);
+     const background=getComputedStyle(panel).backgroundColor;
+     const words=[...panel.querySelectorAll('.pay-settings__form p,.pay-settings__form label')];
+     const close=panel.querySelector('[aria-label="Close dialog"]').getBoundingClientRect();
+     const disabled=panel.querySelector('button[type="submit"]'); const style=getComputedStyle(disabled);
+     return close.width>=48 && close.height>=48 && words.every(el=>contrast(getComputedStyle(el).color,background)>=4.5)
+       && contrast(style.color,style.backgroundColor)>=3;
+   }), `${theme} refund dialog contrast and 48px close target`);
+   await page.screenshot({path:`${out}/refund-${width}-${theme}.png`,fullPage:true});
+ }
+ await refundDialog.getByLabel('Confirm your password').fill('wrong');
+ await refundDialog.getByRole('button',{name:'Request full refund'}).click();
+ await refundDialog.getByRole('alert').filter({hasText:'Incorrect password'}).waitFor();
+ assert.equal((await(await fetch('http://127.0.0.1:8006/_fixture/counts')).json()).refunds,0);
+ await refundDialog.getByLabel('Confirm your password').fill('fixture-password');
+ await refundDialog.getByRole('button',{name:'Request full refund'}).click();
+ await page.getByText('PayMongo reports that the refund failed.',{exact:false}).waitFor();
+ assert.equal(await page.getByLabel('Order ID',{exact:true}).inputValue(),'11111111-1111-4111-8111-111111111111');
+ assert.equal((await api(`${company}/branches/${branch}/logs/11111111-1111-4111-8111-111111111111`)).paymentStatus,'PAID_CONFIRMED');
+ check('Refund needs owner password confirmation; failed result preserves order ID and paid status');
+ await fixture('refund-cleanup');
  assert.deepEqual((await api(`${company}/branches/${branch}`)).logs,baseline.logs);
  assert.deepEqual((await api(`${company}/branches/${branch}`)).inventory,baseline.inventory);
  assert.equal(errors.length,0,JSON.stringify(errors));

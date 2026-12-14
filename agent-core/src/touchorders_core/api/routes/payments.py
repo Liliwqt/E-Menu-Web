@@ -13,7 +13,12 @@ from touchorders_core.api.routes.ai import get_verifier
 from touchorders_core.api.routes.orders import OrderItem
 from touchorders_core.api.routes.lifecycle import recent
 
-router = APIRouter(prefix="/api/payments", tags=["payments"])
+def private_payment_response(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+
+
+router = APIRouter(prefix="/api/payments", tags=["payments"], dependencies=[Depends(private_payment_response)])
 
 
 class QrCheckoutRequest(BaseModel):
@@ -112,7 +117,7 @@ async def start_checkout(body: QrCheckoutRequest, identity: VerifiedIdentity = D
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(503, "QR Ph checkout is temporarily unavailable; use pay at counter") from exc
+        raise HTTPException(503, "Unable to confirm QR setup; check this order's payment status before retrying") from exc
 
 
 @router.get("/qrph/checkouts/{order_id}")
@@ -132,13 +137,19 @@ async def checkout_status(order_id: UUID, companyId: str = Query(), branchId: st
 async def cancel_checkout(order_id: UUID, companyId: str = Query(), branchId: str = Query(),
                           identity: VerifiedIdentity = Depends(require_identity),
                           service=Depends(get_payment_service)) -> dict:
-    return await run_in_threadpool(service.cancel_checkout, uid=identity.uid, company=companyId,
-                                   branch=branchId, order_id=str(order_id))
+    try:
+        return await run_in_threadpool(service.cancel_checkout, uid=identity.uid, company=companyId,
+                                       branch=branchId, order_id=str(order_id))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Cancellation remains pending payment verification; check status before placing another order") from exc
 
 
 @router.post("/refunds")
 async def refund_order(body: RefundRequest, identity: VerifiedIdentity = Depends(require_identity),
                        service=Depends(get_payment_service)) -> dict:
+    recent(identity)
     try:
         return await run_in_threadpool(service.refund_order, uid=identity.uid, company=body.companyId,
                                        branch=body.branchId, order_id=str(body.orderId), reason=body.reason)

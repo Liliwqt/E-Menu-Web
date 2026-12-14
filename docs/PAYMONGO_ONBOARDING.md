@@ -217,3 +217,72 @@ so native instrumentation execution, actual WebView/browser return and installat
 remain pending. Private PayMongo credentials were absent locally; read-only live/test
 API probing, a selected real invitation, actual hook delivery and live checkout remain
 unverified. This candidate must not be described as production QR Ph activation.
+
+## Payment cleanup candidate — 2026-10-05
+
+The local cleanup separates provider transport, checkout transitions, refund
+operations and provider-data validation. It does not enable either rollout flag.
+Deploy the backend and portal with the matching debug Android changes before
+testing this flow; no source push or production deployment is part of this cleanup.
+
+Checkout claims, stock reservation and operation checkpoints now commit together.
+Duplicate requests share a two-minute operation lease. Provider idempotency keys
+include mode, child account, business, branch, order and attempt. Intent/method
+references are checkpointed before attachment; client keys are never persisted.
+Uncertain responses keep the reservation and retry the same operation. Automatic
+creation/refund replay stops after 23 hours, before PayMongo's documented 24-hour
+idempotency expiry. A protected `reconciliationRequired` marker needs operator
+review; do not remove it, release stock or retry with a new key until provider
+records have been checked. Unresolved legacy records with no intent reference
+also require review. Installation never resets or deletes these records.
+
+Cancellation hides the QR and requests verification. It does not promise immediate
+provider cancellation. Stock stays reserved while the intent can accept payment
+or is processing. An unattached operation can be cancelled once its lease has
+ended; cancelling before creation stores a scope claim that blocks a delayed
+POST. Release requires provider-confirmed failure/expiry. A paid result wins over
+cancellation, without a second stock decrement. Inactivity activity is recorded
+for verified orders; settlement never recovers an explicitly closing business.
+
+Webhook events trigger a provider read. Confirmation checks intent ID, business,
+branch, order, attempt, child binding, mode, PHP amount and the successful payment.
+Old-attempt events cannot release newer reservations. Each failed reconciliation
+backs off independently, allowing other payments to progress. Existing payment
+confirmation remains accessible to its enrolled device after plan expiry or
+closure; new checkout still requires active access.
+
+Refunds require recent owner authentication and password confirmation in the portal.
+An atomic lease prevents concurrent submissions. Retry parameters remain fixed;
+pending refunds reconcile through the original intent's payment/refund records.
+Order edits are preserved. Failed refunds remain failed, and confirmed refunds
+update both receipt and order state. Refunds do not automatically restock inventory.
+
+Payment responses use `Cache-Control: no-store`. PayMongo credentials can only go
+to `https://api.paymongo.com`; redirects are blocked. QR display/save/share accepts
+only bounded embedded PNG/JPEG data, with native image dimensions limited to
+2048 pixels. No remote QR image is fetched. Android now uses the verified checkout
+action, keeps processing/cancellation pending, recovers lost responses using the
+same order, and ignores responses from reset flows. Its old customer-reported QR
+fixtures were updated to match provider confirmation.
+
+Provider contracts checked against [intent states](https://docs.paymongo.com/reference/the-payment-intent-object),
+[QR attachment and expiry](https://docs.paymongo.com/docs/payment-acceptance-qr-ph-api),
+and [idempotent requests](https://docs.paymongo.com/reference/idempotent-requests).
+Actual invitation API availability, real QR Ph acceptance, webhook delivery and
+refund behavior still require the separately authorized provider release checks.
+Public policies remain draft; payment activation remains disabled.
+
+Cleanup validation: the isolated candidate (excluding unrelated AI edits) passes
+259 backend tests; all six emulator integrations pass separately. The 225 web
+tests, production web build and three import-boundary checks pass. Eighteen real
+portal browser checks include recent-authentication errors, failed refund wording,
+preserved order IDs, both themes, contrast and 48px controls. All 48 rules checks
+pass with unchanged mirrored rules. Android passes 87 unit tests, debug lint,
+instrumentation compilation and both debug APK builds; device execution remains
+pending because no ADB device is connected. Replacing the payment service with
+the pre-cleanup source in an isolated copy causes all six original security/race
+regressions to fail. Normal public publication still rejects the draft.
+
+Evidence: `../verification/payment-cleanup-2026-10-05/` in the shared workspace.
+No real invitation, webhook provisioning, payment, refund, business-data change,
+device installation, source commit/push or production deployment was performed.

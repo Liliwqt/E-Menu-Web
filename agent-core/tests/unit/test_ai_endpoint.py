@@ -310,6 +310,40 @@ def test_cache_hits_reauthorize_and_do_not_consume_quota():
     assert sum(row["count"] for row in usage.values()) == 2
 
 
+@pytest.mark.parametrize("replay", [False, True])
+def test_cache_reads_recheck_access_after_slow_database_work(monkeypatch, replay):
+    app, service, gateway = setup()
+    data = body()
+    check_attempt = service.check_attempt
+
+    def revoke_after_attempt(uid, grant):
+        check_attempt(uid, grant)
+        service.db.reference(
+            "billingEntitlements/company-test/branch-test/subscriptionStatus"
+        ).set("cancelled")
+
+    with TestClient(app) as client:
+        assert send(client, data).status_code == 200
+        monkeypatch.setattr(service, "check_attempt", revoke_after_attempt)
+        response = send(client, data if replay else body())
+    assert response.status_code == 403 and "analysis" not in response.json()
+    assert len(gateway.calls) == 1
+
+
+def test_attempt_storage_error_fails_closed_without_exposing_database_details(monkeypatch):
+    app, service, gateway = setup()
+
+    def unavailable(uid, grant):
+        raise RuntimeError("PRIVATE_DATABASE_CANARY")
+
+    monkeypatch.setattr(service, "check_attempt", unavailable)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = send(client)
+    assert response.status_code == 503 and not gateway.calls
+    assert "PRIVATE_DATABASE_CANARY" not in response.text
+    assert app.state.ai_runtime.status["category"] == "database"
+
+
 def test_cache_hits_still_count_toward_authenticated_attempt_limit():
     app, service, gateway = setup()
     with TestClient(app) as client:

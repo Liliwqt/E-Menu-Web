@@ -171,10 +171,15 @@ class FirebaseOrderService:
             if kiosk.get("isActive") is not True:
                 raise HTTPException(403, "Device registration is inactive")
             logs = current.get("logs") or {}
+            reservation = (current.get("paymentReservations") or {}).get(str(body.orderId)) or {}
+            if reservation.get("status") not in {None, "cancelled", "expired", "failed"}:
+                raise HTTPException(409, "This order has an unresolved or completed QR payment; check its payment status")
             existing = logs.get(str(body.orderId))
             if existing is not None:
                 if existing.get("submittedByUid") != uid:
                     raise HTTPException(409, "Order ID is already in use")
+                if existing.get("paymentMethod") != body.paymentMethod:
+                    raise HTTPException(409, "This order was submitted using another payment method")
                 outcome["duplicate"] = True
                 outcome["order"] = existing
                 # Returning the identical branch is safe for idempotence; the
@@ -190,17 +195,26 @@ class FirebaseOrderService:
                     next_branch["lifecycle"].pop("deleteAt", None)
             decrement_inventory(next_branch, stock_changes)
 
-            if body.paymentMethod != "COUNTER":
+            if body.paymentMethod not in {"COUNTER", "MANUAL_QR"}:
                 raise HTTPException(400, "QR Ph orders must use the verified payment checkout")
+            manual = current.get("manualPaymentQr") or {}
+            if body.paymentMethod == "MANUAL_QR":
+                if (manual.get("enabled") is not True or not body.manualQrRevision
+                        or str(body.manualQrRevision) != manual.get("revision")):
+                    raise HTTPException(409, "The manual QR changed or was removed. Ask staff to check payment before trying again.")
+            elif body.manualQrRevision is not None:
+                raise HTTPException(400, "A manual QR reference cannot be used for counter payment")
             order = {
                 "orderId": str(body.orderId), "submittedByUid": uid,
                 "orderNumber": str(body.orderId)[:8].upper(),
                 "customerName": body.customerName, "items": lines,
-                "total": float(total), "paymentMethod": "COUNTER",
-                "paymentStatus": "PAY_AT_COUNTER",
+                "total": float(total), "paymentMethod": body.paymentMethod,
+                "paymentStatus": "CUSTOMER_REPORTED_PAID" if body.paymentMethod == "MANUAL_QR" else "PAY_AT_COUNTER",
                 "timestamp": int(time.time() * 1000), "inventoryProcessed": True,
                 "inventoryProcessedAt": int(time.time() * 1000), "orderSource": "android_kiosk",
             }
+            if body.paymentMethod == "MANUAL_QR":
+                order.update(manualQrRevision=str(body.manualQrRevision), manualQrLabel=manual.get("label", ""))
             next_branch.setdefault("logs", {})[str(body.orderId)] = order
             outcome["duplicate"] = False
             outcome["order"] = order

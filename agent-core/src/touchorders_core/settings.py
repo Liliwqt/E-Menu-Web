@@ -25,12 +25,7 @@ FIREBASE_HOSTING_ORIGINS = (
     f"https://{FIREBASE_PROJECT_ID}.web.app",
     f"https://{FIREBASE_PROJECT_ID}.firebaseapp.com",
 )
-# Local Vite dev server, so a developer can call the deployed backend during development.
-DEVELOPMENT_ORIGINS = ("http://localhost:5173",)
-# Default allow-list applied when TOUCHORDERS_CORS_ORIGINS is unset: the production custom domain,
-# the Firebase Hosting origins, and the local dev origin. An explicit TOUCHORDERS_CORS_ORIGINS
-# still overrides entirely.
-DEFAULT_ALLOWED_ORIGINS = PRODUCTION_FRONTEND_ORIGINS + FIREBASE_HOSTING_ORIGINS + DEVELOPMENT_ORIGINS
+DEFAULT_ALLOWED_ORIGINS = PRODUCTION_FRONTEND_ORIGINS + FIREBASE_HOSTING_ORIGINS
 
 
 def _detect_environment() -> str:
@@ -173,12 +168,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def default_production_cors_to_hosting_origins(self) -> "Settings":
-        """In production/staging, an unset ('*') CORS policy tightens to this project's Firebase
-        Hosting origins automatically — no manual Railway variable needed. Explicit values and
-        development wildcard behavior are untouched."""
-
-        if self.environment in ("production", "staging") and self.cors_allow_origins.strip() in ("", "*"):
-            self.cors_allow_origins = ",".join(DEFAULT_ALLOWED_ORIGINS)
+        """A wildcard anywhere in a deployed list would override all exact origins."""
+        if self.environment in ("production", "staging"):
+            explicit = [origin for origin in self.cors_origins_list if origin != "*"]
+            self.cors_allow_origins = ",".join(explicit or DEFAULT_ALLOWED_ORIGINS)
         return self
 
     @property

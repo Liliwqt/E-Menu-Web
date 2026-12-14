@@ -29,6 +29,7 @@ class OrderRequest(BaseModel):
     orderId: UUID
     customerName: str = Field(min_length=1, max_length=80)
     paymentMethod: str
+    manualQrRevision: UUID | None = None
     expectedTotal: float = Field(ge=0, le=1000000, allow_inf_nan=False)
     items: list[OrderItem] = Field(min_length=1, max_length=99)
 
@@ -42,7 +43,7 @@ class OrderRequest(BaseModel):
     @field_validator("paymentMethod")
     @classmethod
     def known_payment_method(cls, value: str) -> str:
-        if value != "COUNTER":
+        if value not in {"COUNTER", "MANUAL_QR"}:
             raise ValueError("QR Ph orders must use the verified payment checkout")
         return value
 

@@ -1,0 +1,118 @@
+.manual-qr {
+  max-width: 960px;
+  margin-inline: auto;
+  padding: 24px 24px 48px;
+  color: var(--text-1);
+  font: 1rem/1.55 'Inter', system-ui, sans-serif;
+}
+
+.manual-qr__header { margin-bottom: 24px; }
+.manual-qr :is(h1, h2), .modal-panel:has(.manual-qr__confirmation) h3 { font-family: inherit; }
+.manual-qr__header h1 { margin: 8px 0; font-size: 1.5rem; line-height: 1.25; }
+.manual-qr__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: .875rem;
+}
+.manual-qr__back:hover { color: var(--text-1); }
+.manual-qr__meta, .manual-qr__help { color: var(--text-2); font-size: .875rem; }
+.manual-qr__notice {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 24px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.manual-qr__notice h2 { font-size: 1rem; line-height: 1.5; }
+.manual-qr__notice p { color: var(--text-2); font-size: .875rem; }
+.manual-qr__panel { padding: 24px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.manual-qr__section-header { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; }
+.manual-qr__section-header > div { flex: 1 1 240px; min-width: 0; }
+.manual-qr__section-header h2 { margin-bottom: 4px; font-size: 1.125rem; line-height: 1.4; }
+.manual-qr__section-header .btn { padding-inline: 8px; }
+.manual-qr__layout { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: start; gap: 32px; }
+.manual-qr__fields, .manual-qr__form { display: grid; gap: 24px; min-width: 0; }
+.manual-qr__field { display: grid; gap: 8px; min-width: 0; }
+.manual-qr__field > label { font-weight: 500; }
+.manual-qr__preview { display: grid; gap: 8px; margin: 0; min-width: 0; }
+.manual-qr__preview figcaption { font-size: .875rem; font-weight: 500; }
+.manual-qr__image { display: grid; place-items: center; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.manual-qr__image img { display: block; width: auto; max-width: 100%; height: auto; max-height: 240px; object-fit: contain; }
+.manual-qr__image--empty { min-height: 160px; background: var(--surface-2); color: var(--text-2); font-size: .875rem; }
+.manual-qr__consent { display: flex; align-items: start; gap: 12px; min-height: 48px; padding-block: 8px; }
+.manual-qr__consent input { flex: 0 0 20px; width: 20px; height: 20px; margin: 3px 0 0; accent-color: var(--primary); }
+.manual-qr__actions { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+.manual-qr__error, .manual-qr__message { margin-top: 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.manual-qr__error { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.manual-qr__confirmation .manual-qr__error { margin-top: 0; }
+
+/* Preserve the shared dialog's focus behavior and solid surface. */
+.modal-panel:has(.manual-qr__confirmation) {
+  padding: 24px;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
+  animation: fadeIn 150ms ease both;
+  color: var(--text-1);
+  font: 1rem/1.55 'Inter', system-ui, sans-serif;
+}
+.modal-panel:has(.manual-qr__confirmation) .flex-between { align-items: start; gap: 16px; }
+.modal-panel:has(.manual-qr__confirmation) .btn--icon { flex-shrink: 0; width: 48px; }
+.manual-qr__field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-input);
+  color: var(--text-1);
+  font: inherit;
+}
+.manual-qr__field input::placeholder { color: var(--text-2); opacity: 1; }
+.manual-qr__field input:disabled { background: var(--surface-2); color: var(--text-2); opacity: 1; }
+.manual-qr__field input[type=file] { padding: 0; font-size: .875rem; }
+.manual-qr__field input::file-selector-button { min-height: 48px; margin-inline-end: 12px; padding: 8px 12px; border: 0; border-right: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-1); font: inherit; cursor: pointer; }
+.manual-qr .btn, .modal-panel:has(.manual-qr__confirmation) .btn {
+  min-height: 48px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  white-space: normal;
+  font-size: .875rem;
+  line-height: 1.5;
+  letter-spacing: 0;
+  transform: none;
+  box-shadow: none;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.manual-qr .btn:is(:hover, :active):not(:disabled),
+.modal-panel:has(.manual-qr__confirmation) .btn:is(:hover, :active):not(:disabled) { transform: none; box-shadow: none; }
+.manual-qr .btn:disabled, .modal-panel:has(.manual-qr__confirmation) .btn:disabled { background: var(--surface-3); color: var(--text-2); border-color: var(--border); opacity: 1; }
+.manual-qr .manual-qr__remove { color: var(--danger); }
+.manual-qr .manual-qr__remove:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); }
+.manual-qr :is(button, input):focus-visible,
+.manual-qr__confirmation :is(button, input):focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.manual-qr p, .manual-qr label, .manual-qr figcaption, .manual-qr__confirmation p { overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .manual-qr { padding: 16px 16px 32px; }
+  .manual-qr__panel { padding: 16px; }
+  .manual-qr__layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .manual-qr__preview { width: min(100%, 240px); }
+  .manual-qr__image img { max-height: 208px; }
+  .manual-qr__actions > .btn { flex: 1 1 200px; }
+  .modal-panel:has(.manual-qr__confirmation) { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .manual-qr .btn, .modal-panel:has(.manual-qr__confirmation) .btn { transition: none; }
+  .modal-panel:has(.manual-qr__confirmation) { animation: none; }
+}

@@ -44,12 +44,13 @@ const NAV_SETTINGS = [
   { key: 'team', label: 'Team', icon: Users, path: (b) => `/team/${b}`, cap: CAP.MANAGE_STAFF },
   { key: 'devices', label: 'Devices', icon: Monitor, path: (b) => `/devices/${b}`, cap: CAP.MANAGE_DEVICES },
   { key: 'subscription', label: 'Subscription', icon: CreditCard, path: (b) => `/subscription/${b}` },
+  { key: 'manual-qr', label: 'Manual payment QR', icon: ShieldCheck, path: (b) => `/manual-qr/${b}`, cap: CAP.MANAGE_MANUAL_QR },
   { key: 'payments', label: 'Customer payments', icon: ShieldCheck, path: (b) => `/payments/${b}`, cap: CAP.MANAGE_BILLING },
 ];
 
 // Bottom bar shows the four daily tools plus a "More" entry that opens the rest.
 const NAV_MOBILE = [
-  ...NAV,
+  ...NAV.map(item => ({ ...item, label: ({ home: 'Home', inventory: 'Stock' })[item.key] || item.label })),
   { key: 'more', label: 'More', icon: MoreHorizontal, path: null },
 ];
 
@@ -63,6 +64,7 @@ function activeKeyFor(pathname) {
   if (pathname.includes('/devices/')) return 'devices';
   if (pathname.includes('/team/')) return 'team';
   if (pathname.includes('/subscription/')) return 'subscription';
+  if (pathname.includes('/manual-qr/')) return 'manual-qr';
   if (pathname.includes('/payments/')) return 'payments';
   return 'home';
 }

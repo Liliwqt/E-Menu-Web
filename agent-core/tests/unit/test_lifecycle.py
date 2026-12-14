@@ -23,10 +23,12 @@ C, B = 'company-checkout', 'branch-checkout'
 class Reference:
     def __init__(self, db, path):
         self.db, self.parts = db, [p for p in path.split('/') if p]
-    def get(self):
+    def get(self, *, shallow=False):
         value = self.db.data
         for p in self.parts:
             value = value.get(p) if isinstance(value, dict) else None
+        if shallow and isinstance(value, dict):
+            return dict.fromkeys(value, True)
         return copy.deepcopy(value)
     def set(self, value):
         if not self.parts:

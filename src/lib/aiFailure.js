@@ -23,6 +23,13 @@ const TRANSPORT_MESSAGES = [
   'Failed to load resource',
 ];
 
+/** Only a confirmed refusal lets the next deliberate attempt start a new request. */
+export function aiRefusalError(status, detail) {
+  const error = new Error(describeAiFailure({ status, detail }));
+  error.retryWithNewId = [400, 401, 403, 422, 429].includes(status);
+  return error;
+}
+
 /** Did fetch() itself reject, rather than a response coming back unreadable? */
 function isTransportFailure(error) {
   if (!error) return false;

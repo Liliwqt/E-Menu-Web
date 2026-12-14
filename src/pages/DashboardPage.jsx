@@ -141,17 +141,6 @@ export default function DashboardPage() {
 
     const trend = getDailySeries(analytics.daily, new Date(), 7, 'revenue');
 
-    let revenueNote = '';
-    if (periodMetrics.peak && periodMetrics.revenue > 0) {
-      const windowRevenue = periodMetrics.hourlyRevenue
-        .slice(periodMetrics.peak.windowStart, periodMetrics.peak.windowEnd + 1)
-        .reduce((s, v) => s + v, 0);
-      const share = Math.round((windowRevenue / periodMetrics.revenue) * 100);
-      if (share > 0) revenueNote = `${share}% of today's revenue came from the ${periodMetrics.peak.label} window.`;
-    } else {
-      revenueNote = 'Revenue updates in real time as orders complete.';
-    }
-
     const recommendations = buildRecommendations({ inventoryHealth, shortageForecast, periodMetrics, productStats: weekStats, forecast });
 
     // Slow movers this week (needs at least a few products to be meaningful)
@@ -176,7 +165,6 @@ export default function DashboardPage() {
       busyForecast,
       shortageForecast,
       trend,
-      revenueNote,
       recommendations,
     };
   }, [analytics, inventory, logs, period]);
@@ -282,13 +270,13 @@ export default function DashboardPage() {
           {/* Today’s totals use one summary surface rather than separate cards. */}
           <section className="dash__summary" aria-label="Today’s totals">
             <SummaryMetric
-              label="Today's Revenue"
+              label="Today's Order Value"
               value={m.revenue}
               format={(v) => peso(v)}
               primaryDelta={view.revenueDelta}
               primaryLabel="yesterday"
               secondaryDeltas={[{ delta: view.revenueWeekDelta, label: 'vs last week' }]}
-              note={view.revenueNote}
+              note="Order totals, not payments received. Includes unpaid and unverified orders."
             />
             <SummaryMetric
               label="Today's Orders"
@@ -297,7 +285,7 @@ export default function DashboardPage() {
               primaryDelta={view.ordersDelta}
               primaryLabel="yesterday"
               secondaryDeltas={[{ delta: view.ordersWeekDelta, label: 'vs last week' }]}
-              note={m.peak ? `Busiest at ${formatHourLabel(m.peak.peakHour)} with ${m.peak.peakOrders} orders.` : 'Order flow appears here as the day builds.'}
+              note="Includes orders awaiting payment or verification."
             />
             <SummaryMetric
               label="Average Order Value"
@@ -305,17 +293,13 @@ export default function DashboardPage() {
               format={(v) => peso(v)}
               primaryDelta={view.aovDelta}
               primaryLabel="yesterday"
-              note={view.productStats.bestCategory ? `${view.productStats.bestCategory.name} is today's top-earning category.` : 'AOV compares your ticket size day over day.'}
+              note={view.productStats.bestCategory ? `${view.productStats.bestCategory.name} has the highest order value today.` : 'AOV compares your ticket size day over day.'}
             />
             <SummaryMetric
               label="Peak Service Hour"
               value={m.peak ? m.peak.peakHour : 0}
               format={() => (m.peak ? formatHourLabel(m.peak.peakHour) : '—')}
-              note={
-                m.peak
-                  ? `Busy window ${m.peak.label}. Estimated profit today: ${peso(m.revenue * 0.65)} (assumes 65% gross margin).`
-                  : `Estimated profit today: ${peso(m.revenue * 0.65)} (assumes 65% gross margin).`
-              }
+              note={m.peak ? `${m.peak.peakOrders} orders during the busiest hour.` : 'Waiting for hourly order data.'}
             />
           </section>
 
@@ -354,7 +338,7 @@ export default function DashboardPage() {
             </SectionCard>
 
             <SectionCard
-              title="Revenue Trend"
+              title="Order Value Trend"
               sub="Last 7 days"
               icon={TrendingUp}
               className="rise-4"
@@ -475,7 +459,7 @@ export default function DashboardPage() {
               )}
             </SectionCard>
 
-            <SectionCard title="Sales by Category (7 days)" sub="Where this week's revenue comes from" icon={PieChart} className="rise-5">
+            <SectionCard title="Sales by Category (7 days)" sub="Share of this week's order value" icon={PieChart} className="rise-5">
               {view.weekStats.categories?.length > 0 ? (
                 <DonutChart
                   size={140}
@@ -491,7 +475,7 @@ export default function DashboardPage() {
               {aiEnabled && view.forecast ? (
                 <div style={{ display: 'grid', gap: 'var(--sp-3)' }}>
                   <div>
-                    <div className="kpi__label">Projected revenue · {view.forecast.weekdayLabel}</div>
+                    <div className="kpi__label">Projected order value · {view.forecast.weekdayLabel}</div>
                     <div className="kpi__value" style={{ marginTop: 6 }}>
                       <AnimatedNumber value={view.forecast.value} format={(v) => peso(v)} />
                     </div>

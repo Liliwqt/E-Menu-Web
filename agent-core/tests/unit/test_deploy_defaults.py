@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from touchorders_core.settings import DEFAULT_ALLOWED_ORIGINS, FIREBASE_HOSTING_ORIGINS, Settings, clear_settings_cache
+from touchorders_core.settings import FIREBASE_HOSTING_ORIGINS, Settings, clear_settings_cache
 
 
 def _clear_env(monkeypatch) -> None:
@@ -35,15 +35,27 @@ def test_explicit_environment_wins_over_railway(monkeypatch) -> None:
     assert Settings().environment == "staging"
 
 
-def test_production_cors_defaults_to_hosting_plus_localhost(monkeypatch) -> None:
+def test_deployed_cors_preflight_defaults_to_hosted_portal_only(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+    from touchorders_core.api.app import create_app
+
     _clear_env(monkeypatch)
-    settings = Settings(environment="production")
-    origins = settings.cors_origins_list
-    # Production Firebase Hosting origins are preserved...
-    assert all(o in origins for o in FIREBASE_HOSTING_ORIGINS)
-    # ...and the local dev origin is allowed against the deployed backend.
-    assert "http://localhost:5173" in origins
-    assert origins == list(DEFAULT_ALLOWED_ORIGINS)
+    allowed = ("https://touch-menu-web.online", *FIREBASE_HOSTING_ORIGINS)
+    for env in ("production", "staging"):
+        client = TestClient(create_app(Settings(environment=env)))
+        for origin in (*allowed, "http://localhost:5173", "https://other.example"):
+            response = client.options("/api/orders", headers={
+                "Origin": origin, "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type,x-firebase-appcheck",
+            })
+            assert response.status_code == (200 if origin in allowed else 400)
+            assert response.headers.get("access-control-allow-origin") == (origin if origin in allowed else None)
+
+
+def test_production_mixed_wildcard_cannot_open_all_origins(monkeypatch) -> None:
+    _clear_env(monkeypatch)
+    settings = Settings(environment="production", cors_allow_origins="https://ops.example.com, *")
+    assert settings.cors_origins_list == ["https://ops.example.com"]
 
 
 def test_explicit_cors_override_is_respected_in_production(monkeypatch) -> None:

@@ -53,6 +53,20 @@ class InvalidResponse(ValueError):
         super().__init__(self.reason)
 
 
+def failed_before_transmission(exc: BaseException) -> bool:
+    """Only a failed connection attempt proves the provider received no request."""
+    from httpx import ConnectError
+
+    current = exc
+    for _ in range(6):
+        if isinstance(current, ConnectError):
+            return True
+        if current.__cause__ is None:
+            break
+        current = current.__cause__
+    return False
+
+
 def describe_transport_failure(exc: BaseException, *, max_depth: int = 6) -> str:
     """Classify a bounded, cycle-safe cause chain without exposing its values."""
     import ssl
@@ -86,20 +100,6 @@ def describe_transport_failure(exc: BaseException, *, max_depth: int = 6) -> str
     if any(type(item).__name__ in {'APIStatusError', 'InternalServerError', 'BadRequestError'} for item in chain):
         return 'provider_error'
     return 'unknown'
-
-
-def failed_before_transmission(exc: BaseException) -> bool:
-    """Only connection-establishment failures prove no request was transmitted."""
-    seen = set()
-    current = exc
-    for _ in range(6):
-        if current is None or id(current) in seen:
-            break
-        seen.add(id(current))
-        if type(current).__name__ == 'ConnectError':
-            return True
-        current = current.__cause__
-    return False
 
 
 @dataclass
@@ -220,27 +220,34 @@ class OpenAIClient:
             if not failed_before_transmission(exc):
                 raise
             completion = self._client.chat.completions.create(**kwargs)
-        choice = completion.choices[0]
+
         usage = completion.usage
         usage_counts = dict(input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                             output_tokens=getattr(usage, "completion_tokens", 0) or 0)
+        if not completion.choices:
+            raise InvalidResponse("empty", **usage_counts)
+        choice = completion.choices[0]
         if choice.finish_reason == "length":
             raise InvalidResponse("truncated", **usage_counts)
         if choice.finish_reason == "content_filter":
             raise InvalidResponse("filtered", **usage_counts)
+        if not choice.message:
+            raise InvalidResponse("empty", **usage_counts)
         if choice.message.refusal:
             raise InvalidResponse("refused", **usage_counts)
-        if choice.finish_reason not in ("stop", "tool_calls"):
+        if choice.finish_reason not in ("stop", "tool_calls") or (
+            not read_tool_specs and (choice.message.tool_calls or choice.finish_reason == "tool_calls")
+        ):
             raise InvalidResponse("incomplete", **usage_counts)
-        cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
-        tool_calls = [ToolCall(id=tc.id, name=tc.function.name, arguments=json.loads(tc.function.arguments or "{}")) for tc in (choice.message.tool_calls or [])]
-        if not choice.message.content and not tool_calls:
+        if not choice.message.content and not choice.message.tool_calls:
             raise InvalidResponse("empty", **usage_counts)
+        cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
         try:
+            tool_calls = [ToolCall(id=tc.id, name=tc.function.name, arguments=json.loads(tc.function.arguments or "{}")) for tc in (choice.message.tool_calls or [])]
             content = json.loads(choice.message.content) if choice.message.content else None
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             raise InvalidResponse("invalid_json", **usage_counts) from None
-        return RawResponse(content=content, tool_calls=tool_calls, input_tokens=getattr(usage, "prompt_tokens", 0), cached_input_tokens=cached, output_tokens=getattr(usage, "completion_tokens", 0))
+        return RawResponse(content=content, tool_calls=tool_calls, cached_input_tokens=cached, **usage_counts)
 
 
 # -- Gateway ---------------------------------------------------------------------------------
@@ -290,12 +297,7 @@ class LLMGateway:
         output_schema: type[BaseModel],
         correlation_id: str | None = None,
     ) -> tuple[dict[str, Any], int, int]:
-        """Schema-constrained completion for the dashboard BFF (§13.4).
-
-        Use the same contract as the endpoint's post-validation, rather than asking for generic
-        JSON and rejecting normal answers afterward. This retains the budget gate and single
-        OpenAI client, without a second paid corrective generation.
-        """
+        """Request the endpoint's exact schema, without a paid corrective generation."""
         self._budget.ensure_available(agent)
         messages = [
             {"role": "system", "content": system_prompt},
@@ -307,7 +309,7 @@ class LLMGateway:
                 read_tool_specs=[], max_output_tokens=max_output_tokens, temperature=temperature,
             )
         except InvalidResponse as exc:
-            # A refusal or truncated response is received provider work, not a network outage.
+            # A received refusal is still billable provider work, not a network outage.
             self._budget.record_usage(agent, input_tokens=exc.input_tokens, output_tokens=exc.output_tokens)
             self._budget.record_success(agent)
             self._metrics.increment("llm_calls_total", agent=agent.value, outcome="rejected")
@@ -351,7 +353,7 @@ class LLMGateway:
 
         try:
             content, in_tokens, out_tokens = self._run(agent, config, messages, response_format, read_tool_specs or [], read_tool_runner, output_schema, allowed_numbers, echo_keys, purpose)
-        except (OutputRejected, InvalidResponse) as exc:
+        except (InvalidResponse, OutputRejected) as exc:
             if isinstance(exc, InvalidResponse):
                 self._budget.record_usage(agent, input_tokens=exc.input_tokens, output_tokens=exc.output_tokens)
             self._budget.record_success(agent)  # a rejected output is not a transport failure

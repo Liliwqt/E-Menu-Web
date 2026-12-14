@@ -15,7 +15,7 @@ from test_ai_endpoint import body, send, setup
 
 
 def provider_app(mode, *, answer="Recorded revenue is ₱1,250 from 24 orders.",
-                 finish_reason="stop", refusal=None, content=None):
+                 finish_reason="stop", refusal=None, content=None, transport_error=None):
     result = copy.deepcopy(EXAMPLES[mode])
     if mode == "opschat":
         result.update(answer=answer, keyPoints=[], recommendation="Compare daily sales.")
@@ -26,6 +26,8 @@ def provider_app(mode, *, answer="Recorded revenue is ₱1,250 from 24 orders.",
 
     def transport(request):
         calls.append(json.loads(request.content))
+        if transport_error:
+            raise transport_error('Transport unavailable', request=request)
         return httpx.Response(200, json={
             "id": "chatcmpl-fixture", "object": "chat.completion", "created": 1,
             "model": "gpt-6-luna",
@@ -67,7 +69,31 @@ def test_analysis_sends_its_actual_bounded_contract_to_provider(mode):
         provider._client.close()
 
 
+@pytest.mark.parametrize('kind,attempts,state,charge', [
+    (httpx.ConnectError, 2, 'failed', 0),
+    (httpx.LocalProtocolError, 1, 'failed', 0),
+    (httpx.ConnectTimeout, 1, 'uncertain', 1),
+    (httpx.ReadError, 1, 'uncertain', 1),
+    (httpx.ReadTimeout, 1, 'uncertain', 1),
+])
+def test_only_proven_connection_failures_retry_and_refund(kind, attempts, state, charge):
+    app, service, provider, calls = provider_app('realtime', transport_error=kind)
+    data = body()
+    try:
+        with TestClient(app) as client:
+            assert send(client, data).status_code == 503
+            assert send(client, data).status_code == 409
+        assert len(calls) == attempts
+        periods = service.db.reference('aiUsage/company-test/branch-test').get()
+        usage = next(iter(periods.values()))
+        assert usage['count'] == charge
+        assert usage['requests'][data['requestId']]['state'] == state
+    finally:
+        provider._client.close()
+
+
 @pytest.mark.parametrize("finish,refusal,content,reason", [
+    ("stop", None, "", "empty"),
     ("length", None, '{"answer":"unfinished', "truncated"),
     ("content_filter", None, "{}", "filtered"),
     ("stop", "PRIVATE_REFUSAL_CANARY", "{}", "refused"),

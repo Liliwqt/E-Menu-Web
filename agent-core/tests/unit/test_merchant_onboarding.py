@@ -240,7 +240,7 @@ def test_parent_webhook_sanitizes_keys_is_idempotent_and_mode_bound():
 
 
 def test_foreign_business_and_mode_payment_events_never_change_stock_or_orders():
-    db,_,api=checkout_service(); body=checkout_request(); api.start_checkout(uid=UID,body=body)
+    db,gateway,api=checkout_service(); body=checkout_request(); api.start_checkout(uid=UID,body=body)
     db.data['paymentMerchantConnections'][COMPANY]['connectionId']='opaque-hook'
     db.data['paymentConnectionIndex']={'opaque-hook':{'companyId':COMPANY,'accountId':'org_child','mode':'live'}}
     event={'data':{'id':'evt_payment','attributes':{'type':'payment.paid','livemode':True,
@@ -257,6 +257,7 @@ def test_foreign_business_and_mode_payment_events_never_change_stock_or_orders()
     event['data']['attributes']['livemode']=False
     with pytest.raises(HTTPException): deliver()
     event['data']['attributes']['livemode']=True
+    gateway.state='succeeded'
     deliver(); delivered=copy.deepcopy(db.data); deliver(); assert db.data==delivered
     assert db.data[COMPANY]['branches'][BRANCH]['logs'][str(body.orderId)]['paymentStatus']=='PAID_CONFIRMED'
 

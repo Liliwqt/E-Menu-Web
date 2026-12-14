@@ -11,7 +11,14 @@ export const billing={plan:'premium',subscriptionStatus:'active',periodStartAt:n
 export const workspace={companyId:'company-fixture',companyName:'Touch sample business',branchId:'branch-main',branchName:'Main branch',role:'owner',onboardingComplete:true,branches:{'branch-main':{branchId:'branch-main',name:'Main branch',location:'Cebu City'},'branch-second':{branchId:'branch-second',name:'Second branch',location:'Cebu City'}}};
 export const categories={Drinks:{coffee:{name:'Signature coffee with oat milk and house-made caramel',description:'Freshly prepared. Available in three sizes.',price:100,available:true,sizes:{Medium:{priceModifier:0},Large:{priceModifier:20},'Extra large':{priceModifier:40}}},tea:{name:'Iced tea',price:80,available:false,sizes:{Medium:{priceModifier:0}}}},Snacks:{sandwich:{name:'Grilled vegetable sandwich',price:150,available:true,sizes:{Medium:{priceModifier:0}}}}};
 export const inventory={Drinks:{coffee:{sizes:{Medium:{stock:24},Large:{stock:4},'Extra large':{stock:0}}},tea:{sizes:{Medium:{stock:0}}}},Snacks:{sandwich:{sizes:{Medium:{stock:15}}}}};
-export const logs=Object.fromEntries(Array.from({length:30},(_,i)=>['order-'+i,{orderNum:'order-'+i,customerName:i===0?'Customer with a longer name for the portrait layout':'Sample customer '+(i+1),timestamp:now-i*3600000,orderTimestamp:now-i*3600000,status:i<3?'pending':'completed',paymentStatus:i%2?'unverified':'unpaid',paymentMethod:'counter',total:100+(i%4)*50,totalAmount:100+(i%4)*50,items:[{name:'Signature coffee with oat milk and house-made caramel',itemId:'coffee',category:'Drinks',size:'Medium',quantity:1,price:100}]}]));
+const payments=[['MANUAL_QR','CUSTOMER_REPORTED_PAID'],['COUNTER','PAY_AT_COUNTER'],['QRPH','PAID_CONFIRMED'],['QRPH','REFUND_PENDING'],['QRPH','REFUNDED'],[]];
+export const logs=Object.fromEntries(Array.from({length:30},(_,i)=>{
+ const [paymentMethod,paymentStatus]=payments[i%payments.length];
+ const orderNumber='CAFE'+String(i).padStart(4,'0');
+ const orderId=orderNumber.toLowerCase()+'-1111-4444-8888-111111111111';
+ const total=100+(i%4)*50;
+ return [orderId,{orderId,orderNumber,orderSource:'android_kiosk',customerName:i===0?'Customer with a longer name for the portrait layout':'Sample customer '+(i+1),timestamp:now-i*3600000,orderTimestamp:now-i*3600000,status:'completed',paymentStatus,paymentMethod,total,totalAmount:total,items:[{name:'Signature coffee with oat milk and house-made caramel',itemId:'coffee',category:'Drinks',size:'Medium',quantity:1,price:total}]}];
+}));
 export const daily=Object.fromEntries(Array.from({length:35},(_,i)=>[date(now-i*86400000),{orders:12+i%8,revenue:1200+i%8*150,averageOrderValue:120,products:{coffee:{quantity:12,revenue:1200}},hourly:Object.fromEntries(Array.from({length:12},(_,j)=>[j+8,{orders:j%4+1,revenue:(j%4+1)*100}]))}]));
 export const analytics={daily,weekly:{},monthly:{},hourly:{},summary:{totalOrders:520,totalRevenue:62000},products:{coffee:{name:'Signature coffee',quantity:120,revenue:12000}},statistics:{}};
 export const branch={categories,inventory,logs,analytics,deletedLogs:{},analyticsExclusions:{},lifecycle:{status:'active'},kiosks:{'device-one':{name:'Ordering tablet',deviceName:'Ordering tablet',isActive:true,lastSeen:now-60000},'device-two':{name:'Spare tablet',deviceName:'Spare tablet',isActive:false,lastSeen:now-86400000}},users:{owner:{role:'owner',name:'Sample owner',email:'owner@example.test'},manager:{role:'manager',name:'Sample manager',email:'manager@example.test'},staff:{role:'staff',name:'Sample staff',email:'staff@example.test'}}};
@@ -32,8 +39,21 @@ const C=createContext(null);export function AuthProvider({children}){
 }export const useAuth=()=>useContext(C);`;
 const sdk = `import {read,denied} from '/__ui-fixture.js';
 export const ref=(db,path)=>path;const snap=(path)=>({val:()=>read(path),exists:()=>read(path)!==null,key:path.split('/').pop(),child:key=>snap(path+'/'+key),forEach:fn=>Object.keys(read(path)||{}).forEach(key=>fn(snap(path+'/'+key)))});
-export const onValue=(path,next)=>{let active=true;queueMicrotask(()=>{if(active)next(snap(path))});return()=>{active=false}};
-export const off=()=>{};export const get=async path=>snap(path);export const getDatabase=()=>({});
+const listeners=new Map();
+export const onValue=(path,next)=>{
+ const emit=()=>next(snap(path));
+ listeners.set(next,{path,emit});
+ queueMicrotask(()=>{if(listeners.has(next))emit()});
+ return ()=>off(path,'value',next);
+};
+export const off=(path,event,next)=>listeners.delete(next);
+window.simulateRefund=orderId=>{
+ for(const {path,emit} of listeners.values())if(path.endsWith('/logs')){
+   read(path)[orderId].paymentStatus='REFUND_PENDING';
+   emit();
+ }
+};
+export const get=async path=>snap(path);export const getDatabase=()=>({});
 export const set=denied,update=denied,push=denied,remove=denied,runTransaction=denied;export const serverTimestamp=()=>Date.now();`;
 const firebase = `import {read,workspace} from '/__ui-fixture.js';
 export const auth={currentUser:{uid:'owner',getIdToken:async()=>'fixture-token'}},database={},firebaseApp={},firebaseConfig={};

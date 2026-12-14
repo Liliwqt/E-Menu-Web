@@ -80,17 +80,20 @@ export default function PaymentSettingsPage() {
     const requestId = ++sequence.current;
     pending.current = true; setBusy(true); setError(''); setMessage('');
     try {
-      if (kind === 'connect' || kind === 'cancel') await reauthenticatePaymentSetup(password);
+      if (kind === 'connect' || kind === 'cancel' || kind === 'refund') await reauthenticatePaymentSetup(password);
       if (session.current !== ticket) return;
       let next;
       const options = { signal: ticket.controller.signal };
       if (kind === 'connect') next = await requestMerchantOnboarding({ companyId, branchId, email: email.trim() }, options);
       else if (kind === 'cancel') next = await cancelMerchantInvitation(companyId, branchId, options);
       else if (kind === 'refund') {
-        const result = await refundQrOrder({ companyId, branchId, orderId: refundOrderId.trim() });
+        const result = await refundQrOrder({ companyId, branchId, orderId: refundOrderId.trim() }, options);
         if (session.current !== ticket) return;
-        setMessage(result.status === 'succeeded' ? 'Refund confirmed by PayMongo.' : 'Refund submitted to PayMongo and is pending.');
-        setRefundOrderId('');
+        setMessage(result.status === 'succeeded' ? 'Refund confirmed by PayMongo.'
+          : result.status === 'failed' ? 'PayMongo reports that the refund failed. The payment remains recorded; review it in PayMongo.'
+          : result.providerRefundId ? 'Refund accepted by PayMongo; confirmation is pending.'
+          : 'Refund submission is being verified. Keep this order ID and check its status before trying another refund.');
+        if (result.status === 'succeeded') setRefundOrderId('');
       } else next = status && status.status !== 'not_connected'
         ? await refreshMerchantConnection(companyId, branchId, options)
         : await loadMerchantStatus(companyId, branchId, options);
@@ -184,24 +187,25 @@ export default function PaymentSettingsPage() {
     <p className="pay-settings__note"><ShieldCheck size={18} aria-hidden="true" /> Payment amounts and settlement status are checked by the server. A signup invitation does not confirm a customer payment.</p>
     {checkout && <section className="sub__plan pay-settings__panel" aria-labelledby="refund-heading">
       <h2 id="refund-heading">Refund a confirmed QR Ph order</h2>
-      <form className="pay-settings__form" onSubmit={e => { e.preventDefault(); run('refund'); }}>
+      <form className="pay-settings__form" onSubmit={e => { e.preventDefault(); setPassword(''); setError(''); setAction('refund'); }}>
         <label htmlFor="refund-order-id">Order ID</label>
         <input id="refund-order-id" value={refundOrderId} onChange={e => setRefundOrderId(e.target.value)} required pattern="[0-9a-fA-F-]{36}" placeholder="Full order UUID" disabled={busy} />
-        <button className="btn btn--secondary" type="submit" disabled={busy}>Submit full refund</button>
+        <button className="btn btn--secondary" type="submit" disabled={busy}>Review full refund</button>
       </form>
       <p className="sub__subtitle">Only the owner can request a full refund. Check the order in PayMongo before retrying an unclear result.</p>
     </section>}
-    {action && <Modal open title={action === 'connect' ? 'Confirm merchant invitation' : 'Cancel pending invitation'} onClose={() => { if (!busy) { setAction(null); setPassword(''); setError(''); } }}>
+    {action && <Modal open title={action === 'connect' ? 'Confirm merchant invitation' : action === 'refund' ? 'Confirm full refund' : 'Cancel pending invitation'} onClose={() => { if (!busy) { setAction(null); setPassword(''); setError(''); } }}>
       <form className="pay-settings__form" onSubmit={e => { e.preventDefault(); run(action); }}>
         {action === 'connect' ? <>
           <p>Invite <strong>{email.trim()}</strong> for all branches of this business.</p>
           <p>E-Menu requests permission to create, view and refund payments it creates, and manage payment webhooks. Webhook access can include events from other merchant transactions; E-Menu discards events that do not match its own orders. It does not request wallet, transfer, payout or account ownership access.</p>
           <label className="pay-settings__consent"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} required disabled={busy} /> I confirm this merchant email and the requested permissions.</label>
-        </> : <p>Cancel the invitation for <strong>{status?.email}</strong>. This does not cancel a subscription, close your business, or refund orders. If PayMongo has already accepted it, the connection will be checked instead.</p>}
+        </> : action === 'refund' ? <p>Request a full refund of order <strong>{refundOrderId.trim()}</strong> to its original payment method. Refund approval and arrival depend on PayMongo. This does not cancel a subscription or restore sold inventory.</p>
+          : <p>Cancel the invitation for <strong>{status?.email}</strong>. This does not cancel a subscription, close your business, or refund orders. If PayMongo has already accepted it, the connection will be checked instead.</p>}
         <label htmlFor="payment-password">Confirm your password</label>
         <input id="payment-password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
         {error && <p className="pay-settings__error" role="alert">{error}</p>}
-        <button type="submit" className="btn btn--primary" disabled={busy || !password || (action === 'connect' && !consent)}>{busy ? 'Working…' : action === 'connect' ? 'Create invitation' : 'Confirm cancellation'}</button>
+        <button type="submit" className="btn btn--primary" disabled={busy || !password || (action === 'connect' && !consent)}>{busy ? 'Working…' : action === 'connect' ? 'Create invitation' : action === 'refund' ? 'Request full refund' : 'Confirm cancellation'}</button>
         <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => { setAction(null); setPassword(''); setError(''); }}>Keep current setup</button>
       </form>
     </Modal>}
