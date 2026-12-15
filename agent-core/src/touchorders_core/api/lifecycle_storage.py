@@ -86,17 +86,22 @@ class PrivateLifecycleStorage:
             blob.delete(if_generation_match=blob.generation)
 
     def expire(self, now):
-        for blob in self.bucket.list_blobs():
-            age = (datetime.fromtimestamp(now / 1000, timezone.utc) - blob.time_created).total_seconds()
-            if age >= (86400 if blob.name.startswith("exports/") else 30 * 86400):
-                blob.delete(if_generation_match=blob.generation)
+        current = datetime.fromtimestamp(now / 1000, timezone.utc)
+        for prefix, lifetime in (("exports/", 86400), ("backups/", 30 * 86400)):
+            for blob in self.bucket.list_blobs(prefix=prefix):
+                if (current - blob.time_created).total_seconds() >= lifetime:
+                    blob.delete(if_generation_match=blob.generation)
 
     def backup(self, db, now):
-        snapshot = db.reference("/").get() or {}
-        snapshot.pop("lifecycleExports", None)
         name = f"backups/{datetime.fromtimestamp(now / 1000, timezone.utc).strftime('%Y-%m-%d')}.json.enc"
-        blob = self.bucket.blob(name)
-        if not blob.exists():
+        if self.bucket.blob(name).exists():
+            # A retry must still verify bucket policy and that today's backup is readable.
+            if not isinstance(json.loads(self.get(name)), dict):
+                raise ValueError("Invalid backup snapshot")
+        else:
+            snapshot = db.reference("/").get() or {}
+            snapshot.pop("lifecycleExports", None)
+            snapshot.pop("lifecycleReleaseGate", None)
             self.put(name, json.dumps(snapshot, separators=(",", ":")).encode())
         self.expire(now)
         return name
@@ -126,9 +131,8 @@ def restore_snapshot(snapshot, current):
     for key in ("billingEntitlements", "lifecyclePaymentHolds", "subscriptionPaymentRefs"):
         if key in current:
             result[key] = copy.deepcopy(current[key])
-    # Provider authorization and invitation generations must never move backward.
-    # Retain current private configuration, not secrets/leases from an old backup.
-    for key in ("paymentMerchantConnections", "paymentSandboxConnections", "paymentConnectionIndex",
+    # Never import another environment's deletion approval or roll back provider access.
+    for key in ("lifecycleReleaseGate", "paymentMerchantConnections", "paymentSandboxConnections", "paymentConnectionIndex",
                 "paymentOnboardingEmails", "paymentAccountBindings", "paymentOnboardingEvents",
                 "paymentOnboardingJobs", "paymentOnboardingConfig"):
         if key in current:

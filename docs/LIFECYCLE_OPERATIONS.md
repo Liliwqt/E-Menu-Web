@@ -16,20 +16,38 @@ A deterministic Message-ID reduces duplicates, but SMTP delivery is at least onc
 across a crash between acceptance and recording it. Missing/rejected email never
 starts deletion grace. Operator `retry-warning --apply` resets exhausted attempts.
 
-Configure `TOUCH_LIFECYCLE_BUCKET` to an existing private Google Cloud Storage
+Set `TOUCH_LIFECYCLE_BUCKET` to a **dedicated private** Google Cloud Storage
 bucket and `TOUCH_LIFECYCLE_ENCRYPTION_KEY` to a privately generated Fernet key.
+Never use a shared bucket for menu images, payment assets or other files here.
 Keep the key for the lifetime of its encrypted backups; do not rotate it without
 migrating still-needed objects. The adapter checks uniform bucket access, enforced
 public-access prevention, no public IAM members, no versioning/retention lock,
 soft-delete retention disabled, and an unconditional Delete/Age=30 lifecycle rule.
 Objects have no public/signed links. Downloads are authenticated and refuse expired
-objects even before physical cleanup. Export objects expire after 24 hours;
-backup objects after 30 days. Provider lifecycle removal is asynchronous; scheduled
-cleanup supplements it. Inspect inherited project IAM and any older operator,
+objects even before physical cleanup. Application cleanup lists only `exports/`
+(24 hours) and `backups/` (30 days). The provider's asynchronous 30-day rule
+covers **every object in the bucket**, regardless of prefix. The provider rule
+alone cannot deliver 24-hour export cleanup. Inspect inherited project IAM and any older operator,
 Firebase or manual backups separately before publishing an absolute deletion claim.
 See https://docs.cloud.google.com/storage/docs/lifecycle
 and https://docs.cloud.google.com/storage/docs/managing-lifecycles
 Do not provision a bucket until the operator has reviewed storage costs.
+
+## Offline recovery check
+
+From `agent-core`, run the following with the test environment installed:
+
+```sh
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/unit/test_lifecycle_operator.py tests/unit/test_lifecycle_storage.py
+```
+
+The operator rehearsal uses two in-memory databases, synthetic records, a fake
+bucket and a temporary Fernet key. It checks that preview and a wrong key leave
+the target unchanged. A valid restore keeps maintenance on, honors the target's
+deletions and provider connection, and does not import export links or deletion
+approval. It makes no cloud requests. It cannot verify real IAM, retention, key
+recovery or Firebase access. **Do not set `restoreVerifiedAt` or enable deletion
+based on this test.** A separate isolated restore with real storage is required.
 
 ## Commands
 
@@ -51,7 +69,10 @@ python scripts/lifecycle_operator.py hold --company company-test --branch branch
 
 `run --apply` initializes missing lifecycle records at the current time, observes
 committed operational changes, processes warning queues and cleanup, and uploads
-a daily backup when storage is configured. It does NOT delete branches by default.
+a daily backup when storage is configured. If today's backup already exists, the
+job rechecks bucket policy, downloads and decrypts that backup, and checks for a
+JSON object before continuing. A failed check stops the run. This is not a restore
+rehearsal. The job does NOT delete branches by default.
 Schedule it daily through an operator-configured Railway scheduled job using the
 same code/environment. Do not silently start destructive jobs in the web process.
 Job leases/checkpoints and Auth cleanup outboxes persist in protected RTDB paths.
@@ -61,13 +82,19 @@ warning/cleanup states remain inspectable and retryable.
 To permit deletion, first review a scoped dry-run deletion manifest (record counts, affected private
 paths, account cleanup and payment blockers), test a real encrypted
 backup/restore in an isolated emulator/staging database, record the reviewed
-rehearsal in the Admin-only `lifecycleReleaseGate/restoreVerifiedAt`, and set
+rehearsal in the target environment's Admin-only `lifecycleReleaseGate/restoreVerifiedAt`
+(positive integer UTC epoch milliseconds, not a flag or future time), and set
 `TOUCH_LIFECYCLE_DELETION_ENABLED=true`. Only then add `--allow-delete --apply`
 to the scheduled command. Pending QR reservations block deletion until the payment
 service reconciles them; never manually mark an unresolved payment paid/failed.
 Use separately documented provider/legal retention requirements for exceptional
 holds. Holds keep minimal identifiers/amount/status, not customer names or raw
 provider messages; reviews are due every 30 days. Resolved holds purge in 30 days.
+
+New backups omit the deletion approval gate. Restoring older snapshots ignores
+their gate and retains only the target's current gate. Each restore transaction
+attempt requires maintenance to still be enabled. If another operator disables it,
+stop and coordinate a new maintenance window rather than retrying automatically.
 
 ## Behavior and limits
 

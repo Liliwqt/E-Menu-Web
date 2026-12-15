@@ -33,7 +33,8 @@ def main():
     if args.allow_delete:
         if not args.apply or not storage or os.environ.get("TOUCH_LIFECYCLE_DELETION_ENABLED") != "true":
             parser.error("Deletion needs --apply, configured backups, and TOUCH_LIFECYCLE_DELETION_ENABLED=true")
-        if db.reference("lifecycleReleaseGate/restoreVerifiedAt").get() is None:
+        verified_at = db.reference("lifecycleReleaseGate/restoreVerifiedAt").get()
+        if type(verified_at) is not int or not 0 < verified_at <= utc_ms():
             parser.error("Record an isolated successful restore rehearsal before enabling deletion")
     api = LifecycleService(db, mailer=mailer, storage=storage, auth=auth, destructive=args.allow_delete)
     if args.action in {"maintenance-on", "maintenance-off"}:
@@ -58,10 +59,14 @@ def main():
         print(json.dumps({"businessIds": [c for c in restored if c.startswith("company-")],
                           "maintenanceRequired": True, "tombstoneBusinesses": len(restored.get("deletionTombstones") or {})}))
         if args.action == "restore" and args.apply:
-            if db.reference("lifecycleMaintenance/enabled").get() is not True:
-                parser.error("Enable maintenance before restoring; keep it enabled until review completes")
-            # Merge latest tombstones inside the restore transaction too.
-            db.reference("/").transaction(lambda latest: restore_snapshot(snapshot, latest or {}))
+            def restore_in_maintenance(latest):
+                # Firebase can retry the transaction after a concurrent operator change.
+                maintenance = (latest or {}).get("lifecycleMaintenance")
+                if not isinstance(maintenance, dict) or maintenance.get("enabled") is not True:
+                    parser.error("Enable maintenance before restoring; keep it enabled until review completes")
+                return restore_snapshot(snapshot, latest)
+
+            db.reference("/").transaction(restore_in_maintenance)
     elif args.action == "hold":
         if not args.apply:
             print("Dry run: no hold changed")

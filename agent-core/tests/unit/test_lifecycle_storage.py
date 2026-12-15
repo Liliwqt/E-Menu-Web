@@ -27,7 +27,21 @@ class Bucket:
     def get_iam_policy(self, **kwargs): return SimpleNamespace(bindings=[])
     def blob(self, name):
         return self.blobs.setdefault(name, Blob(self,name))
-    def list_blobs(self): return [b for n,b in self.blobs.items() if n in self.data]
+    def list_blobs(self, *, prefix=''):
+        return [b for n, b in self.blobs.items() if n in self.data and n.startswith(prefix)]
+
+
+def test_cleanup_leaves_unrelated_objects_and_similar_prefixes_alone():
+    bucket = Bucket()
+    store = PrivateLifecycleStorage(bucket, Fernet.generate_key())
+    now = datetime.now(timezone.utc)
+    unrelated = {'notes.txt', 'backups-old/fixture', 'exports-archive/fixture', 'other/backups/fixture'}
+    for name in unrelated | {'exports/fixture', 'backups/fixture'}:
+        blob = bucket.blob(name)
+        blob.upload_from_string(b'fixture')
+        blob.time_created = now - timedelta(days=31)
+    store.expire(int(now.timestamp() * 1000))
+    assert set(bucket.data) == unrelated
 
 
 def test_objects_are_encrypted_and_expire_by_prefix():
@@ -72,6 +86,33 @@ def test_expired_objects_cannot_be_downloaded_even_before_physical_cleanup():
     assert 'exports/test' in bucket.data
 
 
+@pytest.mark.parametrize('current_gate', [None, {'restoreVerifiedAt': 1700000000000}])
+def test_restore_never_imports_a_backup_environment_deletion_approval(current_gate):
+    from touchorders_core.api.lifecycle_storage import restore_snapshot
+    snapshot = {'lifecycleReleaseGate': {'restoreVerifiedAt': 1600000000000}}
+    current = {'lifecycleReleaseGate': current_gate} if current_gate else {}
+    assert restore_snapshot(snapshot, current).get('lifecycleReleaseGate') == current_gate
+
+
+def test_same_day_backup_rechecks_access_and_readability_before_cleanup():
+    from cryptography.fernet import InvalidToken
+    from test_lifecycle import Database
+    db, bucket = Database(), Bucket()
+    store = PrivateLifecycleStorage(bucket, Fernet.generate_key())
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    name = store.backup(db, now)
+    store.put('exports/old', b'fixture')
+    bucket.blobs['exports/old'].time_created -= timedelta(days=2)
+    bucket.iam_configuration.public_access_prevention = 'inherited'
+    with pytest.raises(ValueError, match='public access'):
+        store.backup(db, now)
+    bucket.iam_configuration.public_access_prevention = 'enforced'
+    bucket.data[name] = b'unreadable'
+    with pytest.raises(InvalidToken):
+        store.backup(db, now)
+    assert 'exports/old' in bucket.data
+
+
 def test_daily_encrypted_backup_restores_with_current_tombstones():
     import copy
     import json
@@ -82,7 +123,9 @@ def test_daily_encrypted_backup_restores_with_current_tombstones():
     bucket = Bucket()
     store = PrivateLifecycleStorage(bucket, Fernet.generate_key())
     now = int(datetime.now(timezone.utc).timestamp()*1000)
+    db.data['lifecycleReleaseGate'] = {'restoreVerifiedAt': now}
     name = store.backup(db, now)
+    assert 'lifecycleReleaseGate' not in json.loads(store.get(name))
     assert b'company-checkout' not in bucket.data[name]
     saved = bucket.data[name]
     current = copy.deepcopy(db.data)
