@@ -176,7 +176,7 @@ export default function AnalyticsPage() {
   if (!analyticsLoaded) {
     return (
       <>
-        <div className="ana__kpis">
+        <div className="ana__kpis" role="status" aria-label="Loading analytics">
           {[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 128, borderRadius: 'var(--r-lg)' }} />)}
         </div>
         <div className="skeleton" style={{ height: 320, borderRadius: 'var(--r-lg)' }} />

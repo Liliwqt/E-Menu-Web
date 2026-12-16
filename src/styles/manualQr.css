@@ -61,7 +61,6 @@
   padding: 24px;
   border-radius: 10px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
-  animation: fadeIn 150ms ease both;
   color: var(--text-1);
   font: 1rem/1.55 'Inter', system-ui, sans-serif;
 }
@@ -114,5 +113,4 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .manual-qr .btn, .modal-panel:has(.manual-qr__confirmation) .btn { transition: none; }
-  .modal-panel:has(.manual-qr__confirmation) { animation: none; }
 }

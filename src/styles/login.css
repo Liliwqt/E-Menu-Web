@@ -28,11 +28,6 @@
   animation: none;
 }
 
-@keyframes lgCardIn {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 .lg__logoSection {
   text-align: left;
   margin-bottom: 8px;
@@ -118,7 +113,7 @@
   font-size: 14px;
   text-align: left;
   margin: -8px 0 0 0;
-  animation: riseIn var(--dur-med) var(--ease-out) backwards;
+  animation: fadeIn var(--dur-fast) ease;
 }
 
 .lg__ok {
@@ -195,7 +190,11 @@
 }
 .lg__divider::before, .lg__divider::after { content: ''; height: 1px; background: var(--border); flex: 1; }
 
-.lg__google {
+.lg__googleLead { margin: 0; color: var(--text-2); }
+.lg__link--centered { justify-content: center; }
+.lg__google, .lg__emailChoice {
+  padding: 10px 12px;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
   min-height: 48px;
   display: inline-flex;
   align-items: center;
@@ -208,8 +207,10 @@
   font: inherit;
   font-weight: 600;
 }
-.lg__google:hover:not(:disabled) { background: var(--surface-2); border-color: var(--primary); }
-.lg__google:disabled { opacity: .7; cursor: not-allowed; }
+.lg__google--primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.lg__google--primary:hover:not(:disabled) { background: var(--primary-strong); }
+.lg__emailChoice:hover:not(:disabled) { background: var(--surface-2); border-color: var(--primary); }
+.lg__google:disabled, .lg__emailChoice:disabled { opacity: .7; cursor: not-allowed; }
 .lg__switch { margin: -4px 0 0; text-align: left; color: var(--text-2); font-size: var(--text-sm); }
 
 .lg__spinner {
@@ -258,12 +259,13 @@
   align-items: center;
 }
 .lg__footerLink:hover { color: var(--primary-strong); text-decoration: underline; }
-.lg__footerLink:focus-visible { outline: 3px solid #d4b584; outline-offset: 3px; border-radius: 8px; }
+.lg__footerLink:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 8px; }
 .lg__footerLink--strong { font-weight: 700; }
 
 /* Secondary destinations. A disclosure rather than seven links in a row, which
    wrapped badly on a 320px phone. */
 .lg__more { position: relative; display: inline-flex; }
+.lg__moreToggle { gap: 6px; }
 .lg__moreToggle::after { content: ' ▾'; color: var(--text-3); }
 .lg__moreToggle[aria-expanded='true']::after { content: ' ▴'; }
 .lg__moreList {

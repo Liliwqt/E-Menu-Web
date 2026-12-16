@@ -21,6 +21,9 @@
 .ord-card__item { display: flex; justify-content: space-between; gap: 10px; font-size: var(--text-sm); color: var(--text-2); }
 .ord-card__foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px dashed var(--border); padding-top: var(--sp-3); }
 
+.ord-card__time { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--text-sm); }
+.ord__searchRow .inv__search { flex: 1 1 180px; min-width: 0; }
+
 .ledger__filters {
   display: flex;
   gap: var(--sp-3);
@@ -30,7 +33,8 @@
 }
 
 .ord-review { border-block: 1px solid var(--border); margin-bottom: var(--sp-4); overflow-wrap: anywhere; font-size: var(--text-md); }
-.ord-review summary { padding-block: 12px; min-height: 48px; font-weight: 650; cursor: pointer; }
+.ord-review summary { padding-block: 12px; min-height: 48px; font-weight: 650; cursor: pointer; transition: color var(--dur-fast) ease; }
+.ord-review[open] summary, .ord-review summary:hover { color: var(--primary); }
 .ord-review p { color: var(--text-2); font-size: var(--text-sm); }
 .ord-review dl { margin: var(--sp-3) 0; }
 .ord-review dl > div, .ord-review dd {

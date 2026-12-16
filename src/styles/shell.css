@@ -208,7 +208,7 @@
   background: transparent;
   color: var(--text-2);
   font-size: var(--text-base);
-  font-weight: 560;
+  font-weight: 600;
   text-align: left;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
   position: relative;
@@ -219,7 +219,7 @@
 .shell__navItem.is-active {
   background: var(--nav-active-bg);
   color: var(--primary);
-  font-weight: 650;
+  box-shadow: inset 3px 0 var(--primary);
 }
 
 
@@ -364,7 +364,12 @@
     transition: color var(--dur-fast) ease, background var(--dur-fast) ease;
   }
 
-  .shell__bottomItem.is-active { color: var(--primary); background: var(--nav-active-bg); }
+  .shell__bottomItem.is-active {
+    color: var(--primary);
+    background: var(--nav-active-bg);
+    box-shadow: inset 0 3px var(--primary);
+  }
+  .shell__bottomItem:focus-visible { outline-offset: -3px; }
 }
 
 /* ── Device Register Dialog ─────────────────────────────────────────── */
@@ -476,3 +481,7 @@
 .branch-switcher__trigger--compact span { flex-wrap: wrap; }
 .branch-switcher__trigger--compact strong, .branch-switcher__trigger--compact small { white-space: normal; overflow-wrap: anywhere; }
 .kr__icon { background: transparent; border-radius: 0; width: 24px; height: 24px; }
+
+@media (forced-colors: active) {
+  .shell__bottomItem.is-active, .shell__navItem.is-active { text-decoration: underline; }
+}

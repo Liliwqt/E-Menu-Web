@@ -2,7 +2,7 @@ import { useOperationalAccess } from '../hooks/useOperationalAccess';
 import ReadOnlyNotice from '../components/ui/ReadOnlyNotice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  UtensilsCrossed, Plus, Pencil, Trash2, Star, ImagePlus, FolderPlus,
+  UtensilsCrossed, Plus, Pencil, Trash2, Star, ImagePlus,
   ScrollText, EyeOff, Eye, ChevronDown, ChevronRight,
 } from 'lucide-react';
 import Modal from '../components/ui/Modal';
@@ -365,6 +365,7 @@ export default function MenuPage() {
         && (availabilityFilter === 'all' || (availabilityFilter === 'available' ? available : !available));
     }))]).filter(([, items]) => !filtering || Object.keys(items).length > 0);
 
+  const visibleCount = visibleCategories.reduce((sum, [, items]) => sum + Object.keys(items).length, 0);
   const totalItems = useMemo(
     () => Object.values(itemsByCategory).reduce((s, items) => s + Object.keys(items).length, 0),
     [itemsByCategory]
@@ -375,7 +376,7 @@ export default function MenuPage() {
       <ReadOnlyNotice />
       <div className="flex-between rise" style={{ marginBottom: 'var(--sp-5)', flexWrap: 'wrap' }}>
         <p className="card-sub" style={{ margin: 0 }}>
-          {categories.length} categories · {totalItems} items. Availability syncs automatically with inventory stock.
+          Availability updates automatically with stock.
         </p>
         <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
           <button className="btn btn--secondary btn--sm" onClick={() => setLogsOpen(true)}>
@@ -396,29 +397,32 @@ export default function MenuPage() {
       {error && <div className="login__error" role="alert" style={{ marginBottom: 'var(--sp-4)' }}>{error}</div>}
       {notice && <div className="notice" role="status" style={{ marginBottom: 'var(--sp-4)' }}>{notice}</div>}
 
-      {/* Add category */}
-      {canManageCategories && (
-        <div className="menu__addCat card card--pad rise-1" style={{ marginBottom: 'var(--sp-6)', padding: 'var(--sp-4) var(--sp-5)' }}>
-          <FolderPlus size={17} style={{ color: 'var(--primary)' }} />
-          <input
-            className="input"
-            style={{ flex: 1, minWidth: 180 }}
-            value={newCategory}
-            onChange={(e) => setNewCategory(e.target.value)}
-            aria-label="New category name" placeholder="New category name (e.g. Iced Drinks)"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && newCategory.trim()) {
+      {loaded && !readError && (
+        <div className="menu__results">
+          <p className="workflow-count" role="status">
+            {filtering ? `${visibleCount} of ` : ''}{totalItems} {totalItems === 1 ? 'item' : 'items'}
+            {!filtering && ` in ${categories.length} ${categories.length === 1 ? 'category' : 'categories'}`}
+          </p>
+          {canManageCategories && (
+            <details open={categories.length === 0}>
+              <summary>Add category</summary>
+              <form className="menu__addCat" onSubmit={(event) => {
+                event.preventDefault();
+                if (!newCategory.trim() || busy === 'addcat') return;
                 run('addcat', async () => { await addCategory(branchId, newCategory); setNewCategory(''); });
-              }
-            }}
-          />
-          <button
-            className="btn btn--secondary"
-            disabled={!newCategory.trim() || busy === 'addcat'}
-            onClick={() => run('addcat', async () => { await addCategory(branchId, newCategory); setNewCategory(''); })}
-          >
-            Add category
-          </button>
+              }}>
+                <input
+                  className="input"
+                  value={newCategory}
+                  onChange={(event) => setNewCategory(event.target.value)}
+                  aria-label="New category name" placeholder="New category name"
+                />
+                <button className="btn btn--secondary" disabled={!newCategory.trim() || busy === 'addcat'}>
+                  Create category
+                </button>
+              </form>
+            </details>
+          )}
         </div>
       )}
 
@@ -430,24 +434,27 @@ export default function MenuPage() {
         <div className="empty">
           <span className="empty__icon"><UtensilsCrossed size={24} /></span>
           <div className="empty__title">Your menu starts here</div>
-          <p>{canEditMenu ? 'Create a category above, then add your first item.' : 'Your manager can add items to this branch.'}</p>
+          <p>{canManageCategories ? 'Create a category above, then add your first item.' : 'Your manager can add items to this branch.'}</p>
         </div>
       ) : (
-        visibleCategories.length === 0 ? <div className="empty"><h2>No menu items match</h2><p>Try another search or clear the filters.</p><button className="btn btn--secondary" onClick={clearFilters}>Clear filters</button></div> : visibleCategories.map(([cat, items]) => {
+        visibleCategories.length === 0 ? <div className="empty"><h2>No menu items match</h2><p>Try another search or clear the filters.</p></div> : visibleCategories.map(([cat, items]) => {
           const isCollapsed = !filtering && collapsed[cat];
           return (
             <section className="menu__cat rise-2" key={cat}>
               <div className="menu__catHead">
-                <button
-                  className="menu__catTitle btn btn--ghost"
-                  style={{ padding: '6px 10px' }}
-                  onClick={() => setCollapsed((c) => ({ ...c, [cat]: !c[cat] }))}
-                  aria-expanded={!isCollapsed}
-                >
-                  {isCollapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}
-                  <h2 style={{ fontSize: 'var(--text-lg)' }}>{cat}</h2>
-                  <span className="pill pill--neutral num">{Object.keys(items).length}</span>
-                </button>
+                <h2 className="menu__catTitle">
+                  {filtering ? `${cat} (${Object.keys(items).length})` : (
+                    <button
+                      className="btn btn--ghost"
+                      onClick={() => setCollapsed((c) => ({ ...c, [cat]: !c[cat] }))}
+                      aria-expanded={!isCollapsed}
+                    >
+                      {isCollapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}
+                      {cat}
+                      <span className="pill pill--neutral num">{Object.keys(items).length}</span>
+                    </button>
+                  )}
+                </h2>
                 {(canRenameCategory || canDeleteCategory) && (
                   <div className="flex gap-2">
                     {canRenameCategory && renaming !== cat && (

@@ -121,8 +121,7 @@ export default function LoginPage() {
         {mode === 'google' ? (
           <div className="lg__form">
             <p className="lg__googleLead">
-              Sign in with your Google account to manage your business operations. We use Google to
-              securely identify you and sync your access across the web dashboard and Android device app.
+              Use the same account on the web and in the Android app.
             </p>
             <button type="button" className="lg__google lg__google--primary" onClick={handleGoogle} disabled={loading}>
               <Chrome size={18} />
@@ -139,7 +138,8 @@ export default function LoginPage() {
 
             <button
               type="button"
-              className="lg__link lg__link--centered"
+              className="lg__emailChoice"
+              disabled={loading}
               onClick={() => {
                 setMode('login');
                 setLocalError('');
@@ -154,6 +154,7 @@ export default function LoginPage() {
               <label htmlFor="email" className="lg__label">Email</label>
               <input
                 id="email"
+                autoFocus={!embedded}
                 type="email"
                 placeholder="Enter your email"
                 className="lg__input"
@@ -241,7 +242,6 @@ export default function LoginPage() {
                     {mode === 'register' ? 'Log in' : 'Create an account'}
                   </button>
                 </p>
-                <div className="lg__divider"><span>or</span></div>
                 {!embedded && (
                   <button
                     type="button"

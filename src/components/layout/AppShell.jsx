@@ -128,6 +128,8 @@ export default function AppShell({ children, title }) {
   const navInsights = useMemo(() => NAV_INSIGHTS.filter(allowed), [allowed]);
   const navSettings = useMemo(() => NAV_SETTINGS.filter(allowed), [allowed]);
   const navMobile = useMemo(() => NAV_MOBILE.filter(allowed), [allowed]);
+  const inMore = [...navInsights, ...navSettings].some(item => item.key === activeKey);
+  const mobileKey = inMore ? 'more' : activeKey;
 
   const pageTitle = useMemo(() => {
     const all = [...NAV, ...NAV_INSIGHTS, ...NAV_SETTINGS];
@@ -306,11 +308,13 @@ export default function AppShell({ children, title }) {
         {navMobile.map((item) => (
           <button
             key={item.key}
-            className={`shell__bottomItem ${activeKey === item.key ? 'is-active' : ''}`}
+            className={`shell__bottomItem ${mobileKey === item.key ? 'is-active' : ''}`}
             onClick={() => (item.path ? go(item) : setMoreOpen(true))}
-            aria-current={activeKey === item.key ? 'page' : undefined}
+            aria-current={mobileKey === item.key ? (item.path ? 'page' : 'location') : undefined}
+            aria-haspopup={item.path ? undefined : 'dialog'}
+            aria-expanded={item.path ? undefined : moreOpen}
           >
-            <item.icon size={19} strokeWidth={activeKey === item.key ? 2.4 : 2} />
+            <item.icon size={19} strokeWidth={mobileKey === item.key ? 2.4 : 2} />
             {item.label}
           </button>
         ))}
@@ -327,6 +331,7 @@ export default function AppShell({ children, title }) {
                   <button
                     key={item.key}
                     className={`shell__navItem ${activeKey === item.key ? 'is-active' : ''}`}
+                    aria-current={activeKey === item.key ? 'page' : undefined}
                     onClick={() => { go(item); setMoreOpen(false); }}
                   >
                     <item.icon size={18} />
@@ -342,6 +347,7 @@ export default function AppShell({ children, title }) {
                   <button
                     key={item.key}
                     className={`shell__navItem ${activeKey === item.key ? 'is-active' : ''}`}
+                    aria-current={activeKey === item.key ? 'page' : undefined}
                     onClick={() => { go(item); setMoreOpen(false); }}
                   >
                     <item.icon size={18} />

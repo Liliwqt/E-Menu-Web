@@ -241,7 +241,7 @@ try {
     }
     await page.goto('http://127.0.0.1:5188/home/main');
     await page.getByRole('button',{name:'Menu & availability',exact:true}).waitFor();
-    await page.getByRole('button',{name:'1 critical stock entries',exact:true}).click();
+    await page.getByRole('button',{name:'1 critical stock entry',exact:true}).click();
     await page.getByRole('button',{name:'Adjust stock for Tea Medium',exact:true}).waitFor();
     await page.goto('http://127.0.0.1:5188/menu/main');
     await page.getByLabel('Search menu').fill('Coffee');

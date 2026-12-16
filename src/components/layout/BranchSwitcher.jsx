@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Building2, ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -24,6 +24,28 @@ export default function BranchSwitcher({ branchId, compact = false }) {
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteWorking, setDeleteWorking] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const switcher = useRef(null);
+  const trigger = useRef(null);
+
+  useEffect(() => {
+    if (!open || showAdd || deleteBranch) return;
+    function dismissOutside(event) {
+      if (!switcher.current?.contains(event.target)) setOpen(false);
+    }
+    function dismissOnEscape(event) {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      trigger.current?.focus();
+    }
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [open, showAdd, deleteBranch]);
 
   const branches = Object.values(workspace?.branches || {}).length > 0
     ? Object.values(workspace.branches)
@@ -128,8 +150,9 @@ export default function BranchSwitcher({ branchId, compact = false }) {
   }
 
   return (
-    <div className="branch-switcher">
+    <div className="branch-switcher" ref={switcher}>
       <button
+        ref={trigger}
         type="button"
         className={`branch-switcher__trigger ${compact ? 'branch-switcher__trigger--compact' : ''}`}
         onClick={toggleOpen}

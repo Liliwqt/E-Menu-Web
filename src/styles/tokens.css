@@ -91,11 +91,11 @@
   --accent: #96703f;
   --accent-soft: rgba(150, 112, 63, 0.09);
 
-  --success: #2b8a3e;
+  --success: #216e34;
   --success-soft: rgba(43, 138, 62, 0.09);
   --warning: #995000;
   --warning-soft: rgba(230, 119, 0, 0.09);
-  --danger: #c92a2a;
+  --danger: #b42323;
   --on-danger: #ffffff;
   --danger-soft: rgba(201, 42, 42, 0.09);
   --info: #364fc7;

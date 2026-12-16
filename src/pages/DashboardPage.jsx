@@ -119,6 +119,7 @@ export default function DashboardPage() {
 
   const period = useMemo(() => resolvePeriod({ type: 'today' }), []);
 
+  const inventoryHealth = useMemo(() => getInventoryHealth(inventory), [inventory]);
   const view = useMemo(() => {
     if (!analytics) return null;
     const periodMetrics = { ...getPeriodMetrics(analytics, period.dateKeys), dayCount: 1 };
@@ -133,7 +134,6 @@ export default function DashboardPage() {
       return formatDateKey(d);
     });
     const weekStats = getPeriodProductStats(logs, last7Keys, categoryIndex);
-    const inventoryHealth = getInventoryHealth(inventory);
     const health = getBusinessHealthScore({ analytics, periodMetrics, compareMetrics, inventoryHealth });
     const forecast = forecastTomorrowRevenue(analytics.daily);
     const busyForecast = forecastBusyHours(analytics.hourly);
@@ -167,7 +167,7 @@ export default function DashboardPage() {
       trend,
       recommendations,
     };
-  }, [analytics, inventory, logs, period]);
+  }, [analytics, inventory, inventoryHealth, logs, period]);
 
   // AI Insight of the Day — served from the 30-minute cache when available.
   useEffect(() => {
@@ -197,17 +197,28 @@ export default function DashboardPage() {
 
   const operations = <section className="card card--pad operations" aria-label="Daily work">
     <h2 className="card-title">Daily work</h2>
-    <p className="card-sub">Manage this branch’s menu, stock, and completed orders.</p>
     <div className="workflow-toolbar">
       {can(CAP.TOGGLE_AVAILABILITY) && <button className="btn btn--primary" onClick={() => navigate(`/menu/${branchId}`)}>Menu & availability</button>}
       <button className="btn btn--secondary" onClick={() => navigate(`/inventory/${branchId}`)}>Inventory</button>
       <button className="btn btn--secondary" onClick={() => navigate(`/orders/${branchId}`)}>Orders</button>
     </div>
     <ReadState resource={inventoryResource} label="inventory" />
-    {inventoryResource?.status === 'ready' && <div className="workflow-toolbar">
-      <button className="btn btn--ghost" onClick={() => navigate(`/inventory/${branchId}?status=critical`)}>{getInventoryHealth(inventory).critical.length} critical stock entries</button>
-      <button className="btn btn--ghost" onClick={() => navigate(`/inventory/${branchId}?status=warning`)}>{getInventoryHealth(inventory).warning.length} low stock entries</button>
-    </div>}
+    {inventoryResource?.status === 'ready' && inventoryHealth.tracked && (
+      <div className="operations__stock">
+        <strong>Stock:</strong>
+        {['critical', 'warning'].map(status => {
+          const count = inventoryHealth[status].length;
+          const label = `${count} ${status === 'critical' ? 'critical' : 'low'}`;
+          return count ? (
+            <button key={status} className="btn btn--ghost"
+              aria-label={`${label} stock ${count === 1 ? 'entry' : 'entries'}`}
+              onClick={() => navigate(`/inventory/${branchId}?status=${status}`)}>
+              {label}
+            </button>
+          ) : <span key={status}>{label}</span>;
+        })}
+      </div>
+    )}
   </section>;
   if (!operational) return <>{operations}<ReadOnlyNotice /></>;
   if (analyticsResource?.status === 'error' || logsResource?.status === 'error') return <>{operations}<ReadState resource={analyticsResource} label="dashboard" /><ReadState resource={logsResource} label="orders" /></>;

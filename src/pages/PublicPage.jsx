@@ -220,10 +220,10 @@ function Contents({ layoutRef, pathname }) {
   if (!chapters.length) return null;
 
   return <nav className="pub__contents" data-open={open ? 'true' : 'false'} aria-label="On this page">
-    <button type="button" className="pub__contentsToggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+    <button type="button" className="pub__contentsToggle" aria-expanded={open} aria-controls="page-chapters" onClick={() => setOpen((v) => !v)}>
       On this page
     </button>
-    <ul className={`pub__contentsList${open ? ' pub__contentsList--open' : ''}`}>
+    <ul id="page-chapters" className={`pub__contentsList${open ? ' pub__contentsList--open' : ''}`}>
       {chapters.map(({ id, label }) => <li key={id}><a href={`#${id}`} onClick={() => setOpen(false)}>{label}</a></li>)}
     </ul>
   </nav>;

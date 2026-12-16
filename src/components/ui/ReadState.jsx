@@ -7,5 +7,11 @@ export default function ReadState({ resource, label }) {
       <button className="btn btn--secondary" onClick={resource.retry}>Retry {label}</button>
     </div>
   );
-  return <p className="read-state" role="status">Loading {label}…</p>;
+  return (
+    <div className="read-state" role="status">
+      Loading {label}…
+      <div className="skeleton" aria-hidden="true" style={{ width: '85%', height: 14 }} />
+      <div className="skeleton" aria-hidden="true" style={{ width: '55%', height: 14 }} />
+    </div>
+  );
 }

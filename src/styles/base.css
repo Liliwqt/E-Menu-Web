@@ -252,8 +252,9 @@ img { max-width: 100%; display: block; }
 .seg__btn.is-active {
   border-bottom-color: var(--primary);
   color: var(--primary);
-  font-weight: 700;
+  background: var(--primary-soft);
 }
+.seg__btn:focus-visible { outline-offset: -3px; }
 
 /* Skeletons */
 .skeleton {
@@ -261,6 +262,12 @@ img { max-width: 100%; display: block; }
   overflow: hidden;
   background: var(--surface-3);
   border-radius: var(--r-sm);
+}
+
+/* Keep the first WebView frame opaque, even while a route chunk is loading. */
+@keyframes placeholderTint { from { background-color: var(--surface-2); } }
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton { animation: placeholderTint var(--dur-med) var(--ease-out); }
 }
 
 /* Spinner */
@@ -399,7 +406,11 @@ img { max-width: 100%; display: block; }
   align-items: center;
   justify-content: center;
   padding: var(--sp-4);
-  animation: fadeIn var(--dur-fast) ease both;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .modal-scrim, .team__overlay, .branch-switcher__dialog, .ks__dialog {
+    animation: fadeIn var(--dur-fast) var(--ease-out);
+  }
 }
 .modal-panel {
   width: 100%;
@@ -412,7 +423,6 @@ img { max-width: 100%; display: block; }
   border: 1px solid var(--border);
   border-radius: var(--r-xl);
   box-shadow: var(--shadow-lg);
-  animation: fadeIn var(--dur-fast) ease both;
   padding: var(--sp-6);
 }
 .modal-panel--lg { max-width: 760px; }
@@ -433,7 +443,6 @@ img { max-width: 100%; display: block; }
     height: 100%;
     max-height: 100%;
     border-radius: 0;
-    animation: none;
   }
 }
 

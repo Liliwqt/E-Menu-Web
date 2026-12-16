@@ -353,8 +353,8 @@ await check('the sign-in tagline does not name a single vertical as the whole pr
   return tagline;
 });
 await check('the sign-in blurb does not scope the product to restaurants', async () => {
-  const blurb = (await page.locator('.lg__box').innerText()).trim();
-  const sentence = blurb.split('\n').find((l) => /sign in with your google account/i.test(l)) || '';
+  const sentence = (await page.locator('.lg__googleLead').innerText()).trim();
+  assert.ok(sentence, 'sign-in guidance is missing');
   assert.ok(!/restaurant/i.test(sentence), `still restaurant-only: "${sentence}"`);
   return sentence.slice(0, 60);
 });

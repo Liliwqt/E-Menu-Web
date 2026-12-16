@@ -133,17 +133,17 @@ export default function PaymentSettingsPage() {
       <div><h1 className="sub__title">Customer payments</h1>
         <p className="sub__subtitle">One PayMongo merchant connection serves all branches of this business.</p></div>
     </header>
-    <div className={`sub__trial ${checkout ? '' : 'is-ending'}`} role="status" aria-live="polite">
+    {status && <div className={`sub__trial ${checkout ? '' : 'is-ending'}`} role="status" aria-live="polite">
       <strong>{checkout ? 'Live QR Ph checkout enabled' : 'Live QR Ph checkout disabled'}</strong>
       <span>{connected ? ' Your merchant is connected.' : ' A verified merchant connection is required.'}
         {status?.mode === 'test' && ' This is a test connection.'}</span>
       {status?.checkoutBlockedReason && <p>{status.checkoutBlockedReason}</p>}
-    </div>
+    </div>}
     <section className="sub__plan pay-settings__panel" aria-labelledby="merchant-heading" aria-busy={loading || busy}>
       <h2 id="merchant-heading">PayMongo merchant account</h2>
-      <p role="status" aria-live="polite"><strong>{loading ? 'Checking connection…' : MERCHANT_LABELS[status?.status] || 'Not connected'}</strong></p>
-      <p className="sub__subtitle">{status?.message}</p>
-      {!connected && <ol className="pay-settings__steps">
+      <p role="status" aria-live="polite"><strong>{loading ? 'Checking connection…' : !status ? 'Connection status unknown' : MERCHANT_LABELS[status.status] || 'Not connected'}</strong></p>
+      {status?.message && <p className="sub__subtitle">{status.message}</p>}
+      {!connected && !invitation && status?.canStart && status.onboardingAvailable && accountKind === 'new' && <ol className="pay-settings__steps">
         <li>Create your merchant invitation.</li>
         <li>Continue on PayMongo to finish signup and verification.</li>
         <li>E-Menu verifies the connection and configures payment notifications.</li>
@@ -176,7 +176,7 @@ export default function PaymentSettingsPage() {
           <button className="btn btn--primary" type="submit" disabled={!status.onboardingAvailable || busy || loading}>Connect PayMongo</button>
         </> : <p>Existing accounts need operator-assisted linking. <Link to="/contact">Contact Touch support</Link> with your business and PayMongo email. Do not send passwords, API keys or identity documents. Do not create a duplicate account.</p>}
       </form>}
-      {!status?.onboardingAvailable && !loading && !connected && <p>Automatic setup is not available yet. Check status to retry when setup is enabled.</p>}
+      {status && !status.onboardingAvailable && !status.message && !connected && !invitation && <p>Automatic setup is unavailable. Check status again later.</p>}
       <div className="pay-settings__actions">
         <button className="btn btn--secondary" type="button" disabled={busy || loading} onClick={() => run('refresh')}>{busy ? 'Working…' : 'Check status'}</button>
         {status?.canCancel && <button className="btn btn--secondary" type="button" disabled={busy} onClick={() => openDialog('cancel')}>Cancel invitation</button>}

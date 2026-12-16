@@ -46,6 +46,7 @@ export default function HistoryPage() {
     ...deletedLogs.map((l) => ({ ...l, archiveStatus: 'Archived' })),
   ].sort((a, b) => ts(b) - ts(a))), [logs, deletedLogs]);
 
+  const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const fromMs = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
@@ -118,7 +119,8 @@ export default function HistoryPage() {
         </div>
         <div>
           <label className="field-label" htmlFor="ledger-to">To</label>
-          <input id="ledger-to" type="date" className="input" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          <input id="ledger-to" type="date" className="input" aria-invalid={invalidRange}
+            aria-describedby={invalidRange ? 'ledger-date-error' : undefined} value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
         </div>
         {canCorrect && (
           <div>
@@ -134,12 +136,16 @@ export default function HistoryPage() {
         <div className="login__success rise" role="status" style={{ marginBottom: 'var(--sp-4)' }}>{message}</div>
       )}
 
-      <div className="flex-between rise-2" style={{ marginBottom: 'var(--sp-3)', flexWrap: 'wrap' }}>
-        <span className="card-sub">{filtered.length} order{filtered.length === 1 ? '' : 's'} shown</span>
-        <span className="pill pill--brand num">Included order value: {peso(includedTotal)}</span>
-      </div>
+      {invalidRange ? (
+        <p className="workflow-error" id="ledger-date-error" role="alert">The end date must be on or after the start date.</p>
+      ) : (
+        <div className="flex-between rise-2" style={{ marginBottom: 'var(--sp-3)', flexWrap: 'wrap' }}>
+          <span className="card-sub" role="status">{filtered.length} order{filtered.length === 1 ? '' : 's'} shown</span>
+          <span className="pill pill--brand num">Included order value: {peso(includedTotal)}</span>
+        </div>
+      )}
 
-      {filtered.length === 0 ? (
+      {invalidRange ? null : filtered.length === 0 ? (
         <div className="empty">
           <span className="empty__icon"><History size={24} /></span>
           <div className="empty__title">No orders in this view</div>

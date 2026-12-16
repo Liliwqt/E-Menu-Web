@@ -9,6 +9,8 @@
 .kpi__label { color:var(--text-2); font-size:var(--text-sm); font-weight:600; }
 .kpi__value { font-size:clamp(1.25rem,2vw,1.65rem); font-weight:650; line-height:1.3; overflow-wrap:anywhere; }
 .kpi__meta { display:flex; gap:8px; flex-wrap:wrap; }
+.kpi__meta .pill { flex-wrap:wrap; row-gap:0; }
+.kpi__meta .num { max-width:100%; }
 .kpi__delta { display:flex; gap:4px; font-size:var(--text-sm); font-weight:600; }
 .kpi__deltaCaption, .kpi__note { font-size:var(--text-xs); color:var(--text-3); line-height:1.5; }
 .kpi__note { display:flex; gap:4px; }

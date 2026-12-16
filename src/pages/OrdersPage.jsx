@@ -130,6 +130,7 @@ export default function OrdersPage() {
   const [trashOpen, setTrashOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
 
+  const invalidRange = Boolean(from && to && from > to);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
 
@@ -180,10 +181,10 @@ export default function OrdersPage() {
     <>
       <ReadOnlyNotice />
       {notice && <p role="status" className="notice">{notice}</p>}
-      <div className="inv__toolbar rise">
+      <div className="inv__toolbar ord__searchRow rise">
         <div className="inv__search">
           <span className="inv__searchIcon"><Search size={16} /></span>
-          <input className="input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search order #, customer or item…" aria-label="Search orders" />
+          <input className="input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search orders" aria-label="Search orders" />
         </div>
         <button className="btn btn--secondary" onClick={() => { setError(''); setTrashOpen(true); }}>
           <Trash2 size={15} /> Trash ({deletedLogs.length})
@@ -192,7 +193,7 @@ export default function OrdersPage() {
 
       <div className="workflow-toolbar">
         <label>From<input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label>Through<input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <label>Through<input className="input" type="date" aria-invalid={invalidRange} aria-describedby={invalidRange ? 'order-date-error' : undefined} value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <label>Payment
           <select className="select ord-payment-filter" value={paymentFilter} onChange={e => setPaymentFilter(e.target.value)}>
             <option value="">All payments</option>
@@ -201,16 +202,18 @@ export default function OrdersPage() {
         </label>
         {(search || from || to || paymentFilter) && <button className="btn btn--secondary" onClick={clearFilters}>Clear filters</button>}
       </div>
-      <p className="workflow-count" role="status">Date range: {!from && !to ? 'All dates' : `${from || 'Beginning'} through ${to || 'Latest'}`} · {filtered.length} order{filtered.length === 1 ? '' : 's'}</p>
-      {from && to && from > to && <p role="alert">The end date must be on or after the start date.</p>}
-      {logsLoaded && logsResource?.status !== 'error' && filtered.length > 0 && (
-        <PaymentReview orders={filtered} />
+      {invalidRange && <p className="workflow-error" id="order-date-error" role="alert">The end date must be on or after the start date.</p>}
+      {!invalidRange && logsLoaded && logsResource?.status !== 'error' && (
+        <>
+          <p className="workflow-count" role="status">Date range: {!from && !to ? 'All dates' : `${from || 'Beginning'} through ${to || 'Latest'}`} · {filtered.length} order{filtered.length === 1 ? '' : 's'}</p>
+          {filtered.length > 0 && <PaymentReview orders={filtered} />}
+        </>
       )}
       {logsResource?.status === 'error' ? <ReadState resource={logsResource} label="orders" /> : !logsLoaded ? (
         <div className="ord__grid" role="status" aria-label="Loading orders">
           {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="skeleton" style={{ height: 170, borderRadius: 'var(--r-lg)' }} />)}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : invalidRange ? null : filtered.length === 0 ? (
         <div className="empty rise-2">
           <span className="empty__icon"><ReceiptText size={24} /></span>
           <div className="empty__title">{logs.length === 0 ? 'No orders yet' : 'No orders match'}</div>
@@ -234,11 +237,10 @@ export default function OrdersPage() {
                 <span className="card-sub">{items.length} line item{items.length === 1 ? '' : 's'} · View details</span>
                 <div className="ord-card__foot">
                   <span className={`pill pill--${payment.tone}`}>
-                    <span className="pill-dot" />
                     {payment.label}
                   </span>
-                  <span className="pill pill--neutral" style={{ gap: 5 }}>
-                    <Clock3 size={11} />
+                  <span className="ord-card__time">
+                    <Clock3 size={14} aria-hidden="true" />
                     {formatWhen(log.timestamp || log.createdAt)}
                   </span>
                 </div>

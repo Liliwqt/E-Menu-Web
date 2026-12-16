@@ -21,7 +21,7 @@ export default function StatDelta({ delta, label, invert = false }) {
     <span className={`pill ${cls}`} title={label ? `Compared to ${label}` : undefined}>
       <Icon size={12} strokeWidth={2.5} />
       <span className="num">{pct}</span>
-      {label ? <span style={{ fontWeight: 500, opacity: 0.8 }}>{label}</span> : null}
+      {label ? <span style={{ fontWeight: 500 }}>{label}</span> : null}
     </span>
   );
 }

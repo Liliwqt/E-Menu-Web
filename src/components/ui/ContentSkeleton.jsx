@@ -13,7 +13,7 @@ export default function ContentSkeleton() {
   const block = (height, extra) => ({ height, borderRadius: 'var(--r-lg)', ...extra });
 
   return (
-    <div aria-hidden="true" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
+    <div role="status" aria-label="Loading page" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
       <div className="skeleton" style={block(28, { width: '40%', maxWidth: 280 })} />
       <div
         style={{

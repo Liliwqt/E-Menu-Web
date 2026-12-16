@@ -2,13 +2,12 @@ import { useOperationalAccess } from '../hooks/useOperationalAccess';
 import ReadOnlyNotice from '../components/ui/ReadOnlyNotice';
 import { useMemo, useRef, useState } from 'react';
 import {
-  Boxes, Search, AlertTriangle, PackageCheck, PackageOpen, Gauge,
+  Boxes, Search, Gauge,
   Minus, Plus, History, TimerReset, TrendingDown,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import ReadState from '../components/ui/ReadState';
 import Modal from '../components/ui/Modal';
-import ScoreRing from '../components/ui/ScoreRing';
 import { useBranchData } from '../context/BranchDataContext';
 import { useAuth } from '../context/AuthContext';
 import { adjustStock, updateInventoryItem, getInventoryHistory } from '../lib/inventoryApi';
@@ -276,21 +275,25 @@ export default function InventoryPage() {
     return map;
   }, [analytics]);
 
-  const filtered = useMemo(() => {
+  // Status counts preview what each button will show within the current search.
+  const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
+    return items.filter(i => (
+      (categoryFilter === 'all' || i._category === categoryFilter)
+      && (!q || i.productName?.toLowerCase().includes(q) || i._category?.toLowerCase().includes(q))
+    ));
+  }, [items, search, categoryFilter]);
+
+  const filtered = useMemo(() => {
     const order = { critical: 0, warning: 1, healthy: 2 };
-    return items
-      .filter((i) => (
-        (statusFilter === 'all' || i.status === statusFilter)
-        && (categoryFilter === 'all' || i._category === categoryFilter)
-        && (!q || i.productName?.toLowerCase().includes(q) || i._category?.toLowerCase().includes(q))
-      ))
+    return matches
+      .filter(i => statusFilter === 'all' || i.status === statusFilter)
       .sort((a, b) => {
         if (sortBy === 'name') return (a.productName || '').localeCompare(b.productName || '');
         if (sortBy === 'stock') return Number(a.stock || 0) - Number(b.stock || 0);
         return order[a.status] - order[b.status] || Number(a.stock || 0) - Number(b.stock || 0);
       });
-  }, [items, search, statusFilter, categoryFilter, sortBy]);
+  }, [matches, statusFilter, sortBy]);
 
   const clearFilters = () => { setSearch(''); setCategoryFilter('all'); setStatusFilter('all'); setSortBy('status'); };
   if (inventoryResource?.status === 'error') return <><ReadState resource={inventoryResource} label="inventory" /></>;
@@ -307,45 +310,25 @@ export default function InventoryPage() {
     );
   }
 
-  const counts = {
-    critical: items.filter((i) => i.status === 'critical').length,
-    warning: items.filter((i) => i.status === 'warning').length,
-    healthy: items.filter((i) => i.status === 'healthy').length,
-  };
+  const counts = { all: matches.length, critical: 0, warning: 0, healthy: 0 };
+  for (const item of matches) counts[item.status]++;
 
   return (
     <>
       <ReadOnlyNotice />
-      {/* ── Health summary ── */}
-      <div className="inv__summary">
-        <div className="card inv__summaryCard rise-1">
-          <ScoreRing score={health.tracked ? health.score : null} size={64} stroke={7} />
-          <div>
-            <div className="inv__summaryValue num">{health.tracked ? `${health.score}%` : '—'}</div>
-            <div className="inv__summaryLabel">Inventory health</div>
-          </div>
-        </div>
-        <button className="card inv__summaryCard rise-2" aria-pressed={statusFilter === 'critical'} onClick={() => { setSearch(''); setCategoryFilter('all'); setStatusFilter('critical'); }}>
-          <span className="inv__summaryIcon" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}><AlertTriangle size={20} /></span>
-          <div>
-            <div className="inv__summaryValue num">{counts.critical}</div>
-            <div className="inv__summaryLabel">Critical items</div>
-          </div>
-        </button>
-        <button className="card inv__summaryCard rise-3" aria-pressed={statusFilter === 'warning'} onClick={() => { setSearch(''); setCategoryFilter('all'); setStatusFilter('warning'); }}>
-          <span className="inv__summaryIcon" style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}><PackageOpen size={20} /></span>
-          <div>
-            <div className="inv__summaryValue num">{counts.warning}</div>
-            <div className="inv__summaryLabel">Low stock</div>
-          </div>
-        </button>
-        <button className="card inv__summaryCard rise-4" aria-pressed={statusFilter === 'healthy'} onClick={() => { setSearch(''); setCategoryFilter('all'); setStatusFilter('healthy'); }}>
-          <span className="inv__summaryIcon" style={{ background: 'var(--success-soft)', color: 'var(--success)' }}><PackageCheck size={20} /></span>
-          <div>
-            <div className="inv__summaryValue num">{counts.healthy}</div>
-            <div className="inv__summaryLabel">Healthy</div>
-          </div>
-        </button>
+      <p className="workflow-count">Inventory health: <strong>{health.tracked ? `${health.score}%` : 'Not tracked'}</strong></p>
+      <div className="inv__summary" role="group" aria-label="Filter by stock status">
+        {['all', 'critical', 'warning', 'healthy'].map(status => (
+          <button
+            key={status}
+            className="inv__summaryCard"
+            aria-pressed={statusFilter === status}
+            onClick={() => setStatusFilter(status)}
+          >
+            <span>{status === 'all' ? 'All stock' : status === 'warning' ? 'Low stock' : STATUS_META[status].label}</span>
+            <strong className="num">{counts[status]}</strong>
+          </button>
+        ))}
       </div>
 
       {/* ── Shortage forecast ── */}
@@ -374,13 +357,6 @@ export default function InventoryPage() {
         <div className="inv__search">
           <span className="inv__searchIcon"><Search size={16} /></span>
           <input className="input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search items or categories…" aria-label="Search inventory" />
-        </div>
-        <div className="seg">
-          {['all', 'critical', 'warning', 'healthy'].map((s) => (
-            <button key={s} className={`seg__btn ${statusFilter === s ? 'is-active' : ''}`} onClick={() => setStatusFilter(s)} aria-pressed={statusFilter === s}>
-              {s === 'all' ? `All (${items.length})` : `${STATUS_META[s].label} (${counts[s]})`}
-            </button>
-          ))}
         </div>
         <select className="select" style={{ width: 'auto', minWidth: 140 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} aria-label="Filter by category">
           <option value="all">All categories</option>
@@ -427,7 +403,7 @@ export default function InventoryPage() {
                       {item._category} · {item._sizeName || 'Medium'}
                     </div>
                   </div>
-                  <span className={`pill ${meta.pill}`}><span className="pill-dot" />{meta.label}</span>
+                  <span className={`pill ${meta.pill}`}>{meta.label}</span>
                 </div>
                 <div className="inv-item__stockRow">
                   <span className="inv-item__stock num">{Number(item.stock || 0)}</span>

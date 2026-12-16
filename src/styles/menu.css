@@ -11,7 +11,9 @@
   flex-wrap: wrap;
 }
 
-.menu__catTitle { display: flex; align-items: center; gap: 10px; }
+.menu__catTitle { font-size: var(--text-lg); overflow-wrap: anywhere; }
+.menu__catTitle .btn { font: inherit; padding: 6px 4px; text-align: left; }
+.menu__catHead .btn--sm { padding-inline: 8px; }
 
 .menu__grid {
   display: grid;
@@ -100,7 +102,27 @@
 
 .menu-item--unavailable .menu-item__img { filter: grayscale(0.9); opacity: 0.55; }
 
+.menu__results {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--sp-3);
+}
+.menu__results details { max-width: 100%; }
+.menu__results details[open] { flex-basis: 100%; }
+.menu__results summary {
+  padding-block: 12px;
+  min-height: 48px;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+}
+.menu__addCat .input { flex: 1 1 180px; min-width: 0; }
 .menu__addCat {
+  margin-bottom: var(--sp-3);
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
