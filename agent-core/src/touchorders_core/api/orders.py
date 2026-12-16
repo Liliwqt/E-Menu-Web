@@ -213,6 +213,11 @@ class FirebaseOrderService:
                 "timestamp": int(time.time() * 1000), "inventoryProcessed": True,
                 "inventoryProcessedAt": int(time.time() * 1000), "orderSource": "android_kiosk",
             }
+            # The portal protects ledger entries by their legacy orderSource. Record
+            # optional platform metadata separately, never from the submitting device.
+            platform = kiosk.get("devicePlatform")
+            if body.paymentMethod == "COUNTER" and platform in ("android", "ios"):
+                order["devicePlatform"] = platform
             if body.paymentMethod == "MANUAL_QR":
                 order.update(manualQrRevision=str(body.manualQrRevision), manualQrLabel=manual.get("label", ""))
             next_branch.setdefault("logs", {})[str(body.orderId)] = order

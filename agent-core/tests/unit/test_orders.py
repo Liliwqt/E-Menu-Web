@@ -97,6 +97,24 @@ def stock(db):
     return branch(db)["inventory"]["Drinks"]["coffee"]["sizes"]["Medium"]["stock"]
 
 
+@pytest.mark.parametrize("platform,expected", [
+    ("ios", "ios"), ("android", "android"), (None, None), ("web", None), ({"ios": True}, None),
+])
+def test_counter_platform_comes_from_registration_and_is_stable_on_retry(platform, expected):
+    db = MemoryDatabase()
+    registration = branch(db)["kiosks"][UID]
+    if platform is not None:
+        registration["devicePlatform"] = platform
+    service = FirebaseOrderService(db)
+    body = request()
+    service.submit(uid=UID, body=body)
+    branch(db)["kiosks"][UID]["devicePlatform"] = "android"
+    assert service.submit(uid=UID, body=body)["duplicate"] is True
+    order = branch(db)["logs"][str(body.orderId)]
+    assert order["orderSource"] == "android_kiosk"
+    assert order.get("devicePlatform") == expected
+
+
 def test_order_and_stock_commit_once_for_a_duplicate_id():
     db = MemoryDatabase()
     service = FirebaseOrderService(db)
