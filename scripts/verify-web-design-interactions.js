@@ -32,8 +32,10 @@ async (page) => {
     range.selectNodeContents(el);
     return range.getClientRects().length===1;
   })));
+  const mobileNav=await page.locator('.shell__bottomNav').elementHandle();
   await page.getByRole('button',{name:/critical stock entr/}).click();
   await page.getByLabel('Search inventory').waitFor();
+  record('Dashboard shortcut keeps mobile navigation mounted',await mobileNav.isVisible());
   record('Dashboard opens critical inventory',await page.getByRole('button',{name:/Critical/,pressed:true}).isVisible());
   await visit('/analytics/main-branch');
   const more=page.getByRole('button',{name:'More',exact:true});
@@ -42,14 +44,31 @@ async (page) => {
   record('More identifies the current destination',await more.getAttribute('aria-expanded')==='true' && await page.getByRole('dialog').getByRole('button',{name:'Analytics',exact:true}).getAttribute('aria-current')==='page');
   await page.keyboard.press('Escape');
   record('More collapses on Escape',await more.getAttribute('aria-expanded')==='false');
+  // Keep the original nodes: querying anew would miss a one-frame unmount and redirect.
+  await page.setViewportSize({width:1366,height:655});
+  await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+  const sidebar=page.locator('.shell__sidebar');
+  const originalSidebar=await sidebar.elementHandle();
+  const originalHeader=await page.locator('.shell__topbar').elementHandle();
+  const shellVisible=async()=>await originalSidebar.isVisible() && await originalHeader.isVisible();
+  await page.locator('main').getByRole('button',{name:'Reports',exact:true}).click();
+  await page.waitForURL(base+'/reports/main-branch');
+  record('Analytics shortcut keeps the header and sidebar mounted',await shellVisible());
+  for(const name of ['Inventory','Dashboard','Orders','Inventory','Dashboard']){
+    await sidebar.getByRole('button',{name,exact:true}).click();
+    await page.getByRole('heading',{name,exact:true}).first().waitFor();
+    await page.locator('main .skeleton').first().waitFor({state:'hidden'});
+  }
+  record('First and repeat panel switches keep the header and sidebar mounted',await shellVisible());
   // Hold the page module, not the app clock: verify what a slow first visit actually shows.
   const menuModule=/\/src\/pages\/MenuPage\.jsx(?:\?|$)/;
   const pendingMenu=[];
   await page.route(menuModule,route=>{pendingMenu.push(route)});
   try {
-    await page.goto(base+'/menu/main-branch',{waitUntil:'domcontentloaded'});
-    const placeholder=page.locator('.skeleton').first();
+    await sidebar.getByRole('button',{name:'Menu',exact:true}).click();
+    const placeholder=page.locator('main .skeleton').first();
     await placeholder.waitFor();
+    record('Slow Menu load replaces only the panel content',await shellVisible());
     const style=()=>placeholder.evaluate(el=>{
       const css=getComputedStyle(el);
       return {duration:parseFloat(css.animationDuration),iterations:css.animationIterationCount,opacity:css.opacity};
@@ -65,6 +84,7 @@ async (page) => {
   }
   await page.getByLabel('Search menu').waitFor();
   record('Loading status clears when the menu arrives',await page.getByRole('status',{name:/Loading/}).count()===0);
+  await page.setViewportSize({width:390,height:844});
   const category=page.getByLabel('New category name');
   record('Category creation is secondary on an existing menu',!await category.isVisible());
   await page.getByText('Add category',{exact:true}).click();

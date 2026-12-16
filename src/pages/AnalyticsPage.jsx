@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Banknote, ReceiptText, Gauge, TrendingUp, Clock3, PieChart, Sigma,
   Sparkles, Presentation, FileText, History, Layers,
@@ -72,6 +72,7 @@ function DeepSection({ title, data }) {
 
 export default function AnalyticsPage() {
   const navigate = useNavigate();
+  const { branchId: branchRef } = useParams();
   const { branchId, analytics, analyticsLoaded, inventory, logs, aiAnalyticsData, hasOrders } = useBranchData();
   const { workspace, can } = useAuth();
   // The two header links below are gated on what their routes require.
@@ -207,12 +208,12 @@ export default function AnalyticsPage() {
               whose destinations are closed to them, so both bounced back to the
               dashboard and looked broken. */}
           {canCorrectAnalytics && (
-            <button className="btn btn--secondary btn--sm" onClick={() => navigate(`/analytics-history/${branchId}`)}>
+            <button className="btn btn--secondary btn--sm" onClick={() => navigate(`/analytics-history/${branchRef}`)}>
               <History size={14} /> Order history
             </button>
           )}
           {canExportReports && (
-            <button className="btn btn--secondary btn--sm" onClick={() => navigate(`/reports/${branchId}`)}>
+            <button className="btn btn--secondary btn--sm" onClick={() => navigate(`/reports/${branchRef}`)}>
               <FileText size={14} /> Reports
             </button>
           )}

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   ReceiptText, Gauge, Clock3, Presentation, Sparkles,
   AlertTriangle, PackageOpen, TrendingUp, TrendingDown, CalendarClock, RefreshCw,
@@ -102,6 +102,7 @@ function SectionCard({ title, sub, icon: Icon, children, className = '', action 
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const { branchId: branchRef } = useParams();
   const { workspace, can } = useAuth();
   const {
     branchId, analytics, analyticsLoaded, inventory, logs, aiAnalyticsData, hasOrders, analyticsResource, inventoryResource, logsResource,
@@ -198,9 +199,9 @@ export default function DashboardPage() {
   const operations = <section className="card card--pad operations" aria-label="Daily work">
     <h2 className="card-title">Daily work</h2>
     <div className="workflow-toolbar">
-      {can(CAP.TOGGLE_AVAILABILITY) && <button className="btn btn--primary" onClick={() => navigate(`/menu/${branchId}`)}>Menu & availability</button>}
-      <button className="btn btn--secondary" onClick={() => navigate(`/inventory/${branchId}`)}>Inventory</button>
-      <button className="btn btn--secondary" onClick={() => navigate(`/orders/${branchId}`)}>Orders</button>
+      {can(CAP.TOGGLE_AVAILABILITY) && <button className="btn btn--primary" onClick={() => navigate(`/menu/${branchRef}`)}>Menu & availability</button>}
+      <button className="btn btn--secondary" onClick={() => navigate(`/inventory/${branchRef}`)}>Inventory</button>
+      <button className="btn btn--secondary" onClick={() => navigate(`/orders/${branchRef}`)}>Orders</button>
     </div>
     <ReadState resource={inventoryResource} label="inventory" />
     {inventoryResource?.status === 'ready' && inventoryHealth.tracked && (
@@ -212,7 +213,7 @@ export default function DashboardPage() {
           return count ? (
             <button key={status} className="btn btn--ghost"
               aria-label={`${label} stock ${count === 1 ? 'entry' : 'entries'}`}
-              onClick={() => navigate(`/inventory/${branchId}?status=${status}`)}>
+              onClick={() => navigate(`/inventory/${branchRef}?status=${status}`)}>
               {label}
             </button>
           ) : <span key={status}>{label}</span>;
@@ -354,7 +355,7 @@ export default function DashboardPage() {
               icon={TrendingUp}
               className="rise-4"
               action={
-                <button className="btn btn--ghost btn--sm" onClick={() => navigate(`/analytics/${branchId}`)}>
+                <button className="btn btn--ghost btn--sm" onClick={() => navigate(`/analytics/${branchRef}`)}>
                   Full analytics
                 </button>
               }
@@ -421,14 +422,14 @@ export default function DashboardPage() {
               {/* Alerts */}
               <div style={{ display: 'grid', gap: 8, marginTop: 'var(--sp-4)' }}>
                 {view.inventoryHealth.critical.slice(0, 3).map((item) => (
-                  <button className="alert-row" key={item.label} onClick={() => navigate(`/inventory/${branchId}?status=critical`)}>
+                  <button className="alert-row" key={item.label} onClick={() => navigate(`/inventory/${branchRef}?status=critical`)}>
                     <AlertTriangle size={15} style={{ color: 'var(--danger)', flexShrink: 0 }} />
                     <span style={{ flex: 1, color: 'var(--text-2)' }}>{item.label}</span>
                     <span className="pill pill--danger num">{item.stock} {item.unit}</span>
                   </button>
                 ))}
                 {view.inventoryHealth.warning.slice(0, 2).map((item) => (
-                  <button className="alert-row" key={item.label} onClick={() => navigate(`/inventory/${branchId}?status=warning`)}>
+                  <button className="alert-row" key={item.label} onClick={() => navigate(`/inventory/${branchRef}?status=warning`)}>
                     <PackageOpen size={15} style={{ color: 'var(--warning)', flexShrink: 0 }} />
                     <span style={{ flex: 1, color: 'var(--text-2)' }}>{item.label}</span>
                     <span className="pill pill--warning num">{item.stock} {item.unit}</span>
@@ -590,13 +591,13 @@ export default function DashboardPage() {
                   icon: PackageOpen,
                   name: 'AI Inventory Intelligence',
                   desc: 'Review stock and restocking.',
-                  onClick: () => navigate(`/inventory/${branchId}`),
+                  onClick: () => navigate(`/inventory/${branchRef}`),
                 },
                 {
                   icon: TrendingUp,
                   name: 'AI Sales Insights',
                   desc: 'Review sales performance.',
-                  onClick: () => navigate(`/analytics/${branchId}`),
+                  onClick: () => navigate(`/analytics/${branchRef}`),
                 },
                 {
                   icon: Sparkles,

@@ -106,10 +106,8 @@ function ProtectedRoute({ children }) {
     return <Navigate to={`/home/${branchRefFor(workspace, homeBranchId)}`} replace />;
   }
 
-  // Settle the address before rendering: a link may arrive with either form, and
-  // the bar should not disagree with the page about which branch is open. This
-  // runs on navigation as well, because in-app links are built from the id, which
-  // is always valid and never ambiguous.
+  // Normalize legacy links before rendering. Same-branch panel links reuse the
+  // canonical route param so this redirect never unmounts the shell between panels.
   const canonicalRef = branchRefFor(workspace, resolvedBranchId);
   if (canonicalRef && canonicalRef !== branchRef) {
     // Query and hash are carried across; only the branch segment is rewritten.
@@ -145,8 +143,7 @@ function SetupRoute() {
 function BranchScope({ children }) {
   const { workspace, user } = useAuth();
   const { branchId: branchRef } = useParams();
-  // Every consumer of this provider — the shell, its nav paths, the device bridge,
-  // the processors and the pages — needs the real id, not the readable form.
+  // Data and the device bridge need the real id, not the URL segment.
   const branchId = resolveBranchRef(workspace, branchRef);
   return <BranchDataProvider key={`${user?.uid}:${workspace?.companyId}:${branchId}`} branchId={branchId}>{children}</BranchDataProvider>;
 }

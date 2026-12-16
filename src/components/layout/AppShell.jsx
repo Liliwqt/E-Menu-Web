@@ -1,6 +1,6 @@
 import '../../styles/workflows.css';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   LayoutDashboard, TrendingUp, Boxes, ReceiptText, UtensilsCrossed,
   FileBarChart, History, Sun, Moon, Sparkles, Coffee, HelpCircle,
@@ -72,6 +72,7 @@ function activeKeyFor(pathname) {
 export default function AppShell({ children, title }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { branchId: branchRef } = useParams();
   const { workspace, can } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { branchId, aiAnalyticsData, hasOrders } = useBranchData();
@@ -136,7 +137,7 @@ export default function AppShell({ children, title }) {
     return title || all.find((n) => n.key === activeKey)?.label || 'Dashboard';
   }, [title, activeKey]);
 
-  const go = (item) => navigate(item.path(branchId));
+  const go = (item) => navigate(item.path(branchRef));
 
   /**
    * Device header toggle handler.
