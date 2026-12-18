@@ -18,6 +18,7 @@ from touchorders_core import __version__
 from touchorders_core.api.auth import IdentityVerifier
 from touchorders_core.api.routes.ai import router as ai_router
 from touchorders_core.api.routes.orders import router as orders_router
+from touchorders_core.api.routes.stock import router as stock_router
 from touchorders_core.api.routes.manual_qr import router as manual_qr_router
 from touchorders_core.api.routes.payments import router as payments_router
 from touchorders_core.api.routes.lifecycle import router as lifecycle_router
@@ -51,6 +52,7 @@ def create_app(
     identity_verifier: IdentityVerifier | None = None,
     entitlement_service=None,
     order_service=None,
+    stock_service=None,
     payment_service=None,
     lifecycle_service=None,
 ) -> FastAPI:
@@ -122,6 +124,7 @@ def create_app(
     app.state.identity_verifier = identity_verifier
     app.state.entitlement_service = entitlement_service
     app.state.order_service = order_service
+    app.state.stock_service = stock_service
     app.state.lifecycle_service = lifecycle_service
     app.state.payment_service = payment_service
     app.state.payment_sweeper_task = None
@@ -176,6 +179,7 @@ def create_app(
 
     app.include_router(ai_router)
     app.include_router(orders_router)
+    app.include_router(stock_router)
     app.include_router(manual_qr_router)
     app.include_router(payments_router)
     app.include_router(lifecycle_router)

@@ -1,5 +1,6 @@
-import { ref, get, set, update, push, onValue, off } from 'firebase/database';
+import { ref, get, update, onValue, off } from 'firebase/database';
 import { database, branchDataPath } from './firebase';
+import { backendFetch } from './backendFetch';
 
 /**
  * Convert any stock-like value to a finite non-negative number.
@@ -123,80 +124,37 @@ async function resolveInventoryPath(branchId, uniqueId) {
 /**
  * Update fields on an inventory item (thresholds, unit, etc.)
  */
-export async function updateInventoryItem(branchId, itemId, data) {
+export async function updateInventoryItem(branchId, itemId, { warningLevel, criticalLevel, unit }) {
   const path = await resolveInventoryPath(branchId, itemId);
-  const itemRef = ref(database, path);
-  const safeData = { ...data };
-
-  if ('stock' in safeData) {
-    safeData.stock = normalizeStockValue(safeData.stock);
-  }
-  if ('currentStock' in safeData) {
-    safeData.currentStock = normalizeStockValue(safeData.currentStock);
-  }
-
-  await update(itemRef, {
-    ...safeData,
-    lastUpdated: new Date().toISOString()
-  });
+  await update(ref(database, path), { warningLevel, criticalLevel, unit });
   return true;
 }
 
 /**
- * Log a stock adjustment to history
+ * Submit one adjustment for all edited sizes. Reuse its ID and intent if the
+ * response was lost; never fall back to direct writes against the stock tree.
  */
-export async function addInventoryHistoryEntry(branchId, itemId, entry) {
-  const historyRef = ref(database, `${branchDataPath(branchId)}/inventoryHistory/${itemId}`);
-  const newEntryRef = push(historyRef);
-
-  await set(newEntryRef, {
-    ...entry,
-    timestamp: new Date().getTime()
+export async function adjustStock(adjustment) {
+  const lost = () => Object.assign(new Error('Save not confirmed. Retry the same stock adjustment instead of starting a new one.'), {
+    retrySameAdjustment: true,
   });
-  return true;
-}
-
-/**
- * Adjust stock level (increment, decrement, or set exact)
- * Also logs the adjustment to history.
- * After adjusting, syncs menu availability.
- */
-export async function adjustStock(branchId, itemId, adjustment, previousStock, newStock, userId, note = '') {
-  const safePreviousStock = normalizeStockValue(previousStock);
-  const safeNewStock = normalizeStockValue(newStock);
-  const safeAdjustment = safeNewStock - safePreviousStock;
-
-  // Update current stock (write both fields for compat)
-  const path = await resolveInventoryPath(branchId, itemId);
-  const itemRef = ref(database, path);
-  await update(itemRef, {
-    stock: safeNewStock,
-    currentStock: safeNewStock,
-    lastUpdated: new Date().toISOString(),
-    lastModifiedBy: userId || 'unknown'
-  });
-
-  // Determine adjustment type
-  let type = 'adjustment';
-  if (safeAdjustment > 0) type = 'increase';
-  if (safeAdjustment < 0) type = 'decrease';
-
-  // Log to history
-  await addInventoryHistoryEntry(branchId, itemId, {
-    type,
-    quantity: Math.abs(safeAdjustment),
-    previousStock: safePreviousStock,
-    newStock: safeNewStock,
-    userId: userId || 'unknown',
-    note
-  });
-
-  // Sync menu availability based on new stock
-  // Need the real itemId if itemId is a uniqueId
-  const actualItemId = itemId.includes('_sizes_') ? itemId.split('_sizes_')[0] : itemId;
-  await syncMenuAvailability(branchId, actualItemId, safeNewStock);
-
-  return true;
+  let response;
+  try {
+    response = await backendFetch('/api/inventory/adjustments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(adjustment),
+    });
+  } catch {
+    throw lost();
+  }
+  if (response.status >= 500) throw lost();
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(typeof payload?.detail === 'string' ? payload.detail : 'Stock adjustment unavailable. No stock was changed by this request.');
+  }
+  if (payload?.adjustmentId !== adjustment.adjustmentId || typeof payload.duplicate !== 'boolean') throw lost();
+  return payload;
 }
 
 /**

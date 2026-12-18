@@ -1,5 +1,6 @@
 /** Isolated UI verification. Requires the demo-menu-kiosk database emulator on
- * 127.0.0.1:9000 and PLAYWRIGHT_MODULE pointing to an installed playwright module.
+ * 127.0.0.1:9000, the stock_browser_server.py fixture on 127.0.0.1:8842,
+ * and PLAYWRIGHT_MODULE pointing to an installed playwright module.
  * Runs actual routes/pages/providers/APIs with a test AuthContext and emulator
  * identities; never signs in to or writes production. No native WebView claim.
  */
@@ -58,6 +59,7 @@ const server = await createServer({
   plugins: [
     { name: 'isolated-workflow-fixture', enforce: 'pre', transform(code, id) {
       if (id.endsWith('/src/context/AuthContext.jsx')) return authSource;
+      if (id.endsWith('/src/lib/backendFetch.js')) return code.replace('auth.currentUser?.getIdToken()', 'Promise.resolve(window.__uxRole)');
     if (id.endsWith('/src/lib/lifecycleApi.js')) return code.replace(/export async function reauthenticateLifecycle[\s\S]*?(?=export const recordBranchActivity)/, 'export async function reauthenticateLifecycle(password) { if (password !== "fixture-password") throw new Error("Incorrect password"); }\n');
       if (id.endsWith('/src/lib/menuApi.js')) return code.replace(
         'export function onCategoriesChange(branchId, callback, onError) {',
@@ -73,7 +75,7 @@ const server = await createServer({
     } },
     (await import('@vitejs/plugin-react')).default(),
   ],
-  define: Object.fromEntries(Object.entries({ VITE_FIREBASE_API_KEY: 'fake-api-key', VITE_FIREBASE_PROJECT_ID: 'demo-menu-kiosk', VITE_FIREBASE_DATABASE_URL: 'https://demo-menu-kiosk.firebaseio.com', VITE_FIREBASE_AUTH_DOMAIN: 'demo-menu-kiosk.firebaseapp.com', VITE_FIREBASE_APP_ID: 'demo-app' }).map(([k,v])=>[`import.meta.env.${k}`,JSON.stringify(v)])),
+  define: Object.fromEntries(Object.entries({ VITE_API_BASE_URL: 'http://127.0.0.1:8842', VITE_FIREBASE_API_KEY: 'fake-api-key', VITE_FIREBASE_PROJECT_ID: 'demo-menu-kiosk', VITE_FIREBASE_DATABASE_URL: 'https://demo-menu-kiosk.firebaseio.com', VITE_FIREBASE_AUTH_DOMAIN: 'demo-menu-kiosk.firebaseapp.com', VITE_FIREBASE_APP_ID: 'demo-app' }).map(([k,v])=>[`import.meta.env.${k}`,JSON.stringify(v)])),
 });
 await server.listen();
 let browser;
@@ -188,21 +190,50 @@ try {
     await page.getByLabel('Stock quantity').fill('20');
     await page.getByLabel('Note (optional)').fill('UX verification');
     const dialog=page.getByRole('dialog');
-    assert.match(await dialog.innerText(),/Current.*18 units/s);
-    assert.match(await dialog.innerText(),/After saving.*20 units/s);
+    assert.match(await dialog.innerText(),/When opened.*18 units/s);
+    assert.match(await dialog.innerText(),/Counted stock.*20 units/s);
     if (role === 'staff') {
-      const denied = rules.replace(/"\.write"\s*:\s*"(?:\\.|[^"\\])*"/g, '".write": false');
-      const response = await fetch(`${root}/.settings/rules.json?ns=demo-menu-kiosk`, {method:'PUT',headers:{Authorization:'Bearer owner'},body:denied});
-      assert.ok(response.ok);
+      // A sale after opening the form changes the count. The stale recount must
+      // stay in the dialog and leave both inventory and the audit trail alone.
+      const beforeStock = await api(`${company}/branches/${branch}/stockAdjustments`);
+      await api(`${company}/branches/${branch}/inventory/Drinks/coffee/sizes/Medium`,'PATCH',{stock:17,currentStock:17});
       await page.getByRole('button',{name:'Save changes',exact:true}).click();
-      await dialog.getByRole('alert').waitFor();
+      await dialog.getByRole('alert').filter({hasText:'Stock changed'}).waitFor();
       assert.equal(await page.getByLabel('Stock quantity').inputValue(),'20');
       assert.equal(await page.getByLabel('Note (optional)').inputValue(),'UX verification');
-      assert.equal((await api(`${company}/branches/${branch}/inventory/Drinks/coffee/sizes/Medium`)).stock,18);
-      await fetch(`${root}/.settings/rules.json?ns=demo-menu-kiosk`, {method:'PUT',headers:{Authorization:'Bearer owner'},body:rules});
+      assert.equal((await api(`${company}/branches/${branch}/inventory/Drinks/coffee/sizes/Medium`)).stock,17);
+      assert.deepEqual(await api(`${company}/branches/${branch}/stockAdjustments`), beforeStock);
+
+      // Lose only the receipt for a committed restock; reopening count data is
+      // not required to recover, and the retry must not add those units twice.
+      await page.getByLabel('Adjustment type').selectOption('restock');
+      await page.getByLabel('Stock quantity').fill('3');
+      let calls=0, original;
+      const interceptStock = async route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        calls++;
+        const data=route.request().postDataJSON();
+        if(calls===1) original=data;
+        else assert.deepEqual(data,original);
+        const res=await context.request.post('http://127.0.0.1:8842/api/inventory/adjustments', {
+          data, headers:{Authorization:'Bearer staff',Origin:'http://127.0.0.1:5188'},
+        });
+        assert.ok(res.ok());
+        if(calls===1) await route.fulfill({status:503,body:'Unavailable',headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:5188'}});
+        else await route.fulfill({response:res});
+      };
+      await page.route('**/api/inventory/adjustments', interceptStock);
+      await page.getByRole('button',{name:'Save changes',exact:true}).click();
+      await dialog.getByRole('alert').filter({hasText:'Save not confirmed'}).waitFor();
+      assert.equal((await api(`${company}/branches/${branch}/inventory/Drinks/coffee/sizes/Medium`)).stock,20);
+      await page.getByRole('button',{name:'Retry same stock save',exact:true}).click();
+      await dialog.waitFor({state:'hidden'});
+      assert.equal(calls,2);
+      await page.unroute('**/api/inventory/adjustments',interceptStock);
+    } else {
+      await page.getByRole('button',{name:'Save changes',exact:true}).click();
+      await dialog.waitFor({state:'hidden'});
     }
-    await page.getByRole('button',{name:'Save changes',exact:true}).click();
-    await dialog.waitFor({state:'hidden'});
     assert.equal((await api(`${company}/branches/${branch}/inventory/Drinks/coffee/sizes/Medium`)).stock,20);
     assert.equal((await api(`${company}/branches/${branch}/inventory/Drinks/coffee/sizes/Medium`)).lastModifiedBy, role);
     await stockButton.click();

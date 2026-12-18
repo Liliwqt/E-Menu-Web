@@ -110,12 +110,12 @@ export function can(role, capability) {
  * Returns null when nothing matches (treated as no access).
  *
  * Ownership is a record, not an address: `isCompanyOwner` comes from the company
- * profile naming this uid, and the remaining roles come from the membership rows.
- * Nothing here can be satisfied by an email address.
+ * profile naming this uid. Other capabilities come from the current branch
+ * membership, not from a possibly stale account navigation pointer.
  */
-export function resolveRole({ accountRole, isCompanyOwner = false, branchRole } = {}) {
+export function resolveRole({ isCompanyOwner = false, branchRole } = {}) {
   if (isCompanyOwner) return ROLE.OWNER;
-  return normalizeRole(accountRole) || normalizeRole(branchRole) || null;
+  return branchRole === ROLE.MANAGER || branchRole === ROLE.STAFF ? branchRole : null;
 }
 
 export function roleLabel(role) {

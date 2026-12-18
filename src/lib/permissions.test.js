@@ -23,7 +23,6 @@ const SELF = resolve(HERE, 'permissions.js');
  * Keep this list short. If an entry needs a paragraph, it probably needs a gate.
  */
 const INTENTIONALLY_UNGATED = {
-  [CAP.ADJUST_STOCK]: 'Granted to every role, so there is no state to hide. The rules allow any branch member to write stock.',
   [CAP.TOGGLE_AVAILABILITY]: 'Granted to every role, so there is no state to hide. The rules allow any branch member to write the menu item.',
 };
 

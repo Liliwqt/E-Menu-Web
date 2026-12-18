@@ -30,30 +30,43 @@ const STATUS_META = {
   healthy: { label: 'Healthy', pill: 'pill--success', bar: 'var(--success)' },
 };
 
-function StockModal({ item, allSizes = [], branchId, onClose, canSave }) {
-  const { user, can } = useAuth();
+const MAX_STOCK = 1_000_000;
+
+function StockModal({ item, allSizes, companyId, branchId, onClose, canSave }) {
+  const { can } = useAuth();
   // Restocking is anyone's job; deciding what counts as low stock is not.
   const canEditThresholds = can(CAP.EDIT_THRESHOLDS);
-  const [value, setValue] = useState(Number(item.stock ?? 0));
+  const [mode, setMode] = useState('recount');
+  const initialCounts = Object.fromEntries(allSizes.map((row) => [row.id, Number(row.stock ?? 0)]));
+  const [counts, setCounts] = useState(() => initialCounts);
+  const [restocks, setRestocks] = useState({});
+  const setAmount = (id, newAmount) => (mode === 'restock' ? setRestocks : setCounts)(
+    (values) => ({ ...values, [id]: newAmount }),
+  );
+  const amounts = mode === 'restock' ? restocks : counts;
+  const value = amounts[item.id] ?? 0;
+  const setValue = (amount) => setAmount(item.id, amount);
   const [note, setNote] = useState('');
   // Per-size stock for every size of this menu item (labels come straight
   // from the menu-driven inventory feed — same relationships as V1).
   const siblings = allSizes.filter((s) => s.id !== item.id);
-  const [siblingStocks, setSiblingStocks] = useState(() => (
-    Object.fromEntries(siblings.map((s) => [s.id, Number(s.stock ?? 0)]))
-  ));
   const [warnLevel, setWarnLevel] = useState(Number(item.warningLevel ?? 10));
   const [critLevel, setCritLevel] = useState(Number(item.criticalLevel ?? 5));
   const [unit, setUnit] = useState(item.unit || 'units');
   const [saving, setSaving] = useState(false);
   const saveLock = useRef(false);
+  const pendingAdjustment = useRef(null);
+  const [retryPending, setRetryPending] = useState(false);
+  const [stockSaved, setStockSaved] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [error, setError] = useState('');
   const [history, setHistory] = useState(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const previous = Number(item.stock ?? 0);
-  const delta = value - previous;
+  const previous = initialCounts[item.id];
+  const delta = mode === 'restock' ? value : value - previous;
+  const estimated = (row) => mode === 'restock' ? initialCounts[row.id] + (amounts[row.id] ?? 0) : amounts[row.id];
+  const fieldsLocked = retryPending || stockSaved;
 
   async function loadHistory() {
     setHistoryError('');
@@ -72,28 +85,52 @@ function StockModal({ item, allSizes = [], branchId, onClose, canSave }) {
     setSaving(true);
     setError('');
     try {
-      if (delta !== 0) {
-        await adjustStock(branchId, item.id, delta, previous, value, user.uid, note.trim());
+      if (!stockSaved && !pendingAdjustment.current) {
+        const changes = [];
+        for (const row of allSizes) {
+          const original = initialCounts[row.id];
+          const amount = amounts[row.id] ?? 0;
+          if (amount === (mode === 'restock' ? 0 : original)) continue;
+          if (!Number.isInteger(amount) || amount < 0 || amount > MAX_STOCK) {
+            throw new Error('Enter a whole number from 0 to 1,000,000.');
+          }
+          changes.push({
+            categoryId: row._category, itemId: row._itemId, size: row._sizeName,
+            amount, ...(mode === 'recount' ? { expectedStock: original } : {}),
+          });
+        }
+        if (changes.length) {
+          pendingAdjustment.current = {
+            companyId, branchId, adjustmentId: crypto.randomUUID(), mode, changes, note: note.trim(),
+          };
+        }
       }
-      // Persist any edited sibling sizes through the same V1 adjust path.
-      for (const s of siblings) {
-        const prev = Number(s.stock ?? 0);
-        const next = Number(siblingStocks[s.id] ?? prev);
-        if (next !== prev) {
-          await adjustStock(branchId, s.id, next - prev, prev, next, user.uid, note.trim());
+
+      let adjustmentConfirmed = stockSaved;
+      if (pendingAdjustment.current) {
+        try {
+          await adjustStock(pendingAdjustment.current);
+          pendingAdjustment.current = null;
+          adjustmentConfirmed = true;
+          setRetryPending(false);
+          setStockSaved(true);
+        } catch (e) {
+          setRetryPending(Boolean(e.retrySameAdjustment));
+          if (!e.retrySameAdjustment) pendingAdjustment.current = null;
+          throw e;
         }
       }
       const thresholdChanged = warnLevel !== Number(item.warningLevel ?? 10)
         || critLevel !== Number(item.criticalLevel ?? 5)
         || unit !== (item.unit || 'units');
-      // Alert thresholds are manager-and-above. The `inventory` rule grants the
-      // whole node to every member because it cannot scope to a single field
-      // without also blocking the stock writes beside it, so the split lives
-      // here. Skipped rather than attempted: this call sits after the stock
-      // writes in the same try, and a rejection would surface as a failed save
-      // on an adjustment that had already been applied.
+      // A threshold save is separate. If it fails after a stock commit, retry only thresholds.
       if (canEditThresholds && thresholdChanged) {
-        await updateInventoryItem(branchId, item.id, { warningLevel: warnLevel, criticalLevel: critLevel, unit });
+        try {
+          await updateInventoryItem(branchId, item.id, { warningLevel: warnLevel, criticalLevel: critLevel, unit });
+        } catch (e) {
+          if (adjustmentConfirmed) throw new Error('Stock was saved. Alert thresholds did not save; retry to update thresholds only.');
+          throw e;
+        }
       }
       onClose();
     } catch (e) {
@@ -114,7 +151,7 @@ function StockModal({ item, allSizes = [], branchId, onClose, canSave }) {
         <>
           <button className="btn btn--ghost" onClick={onClose} disabled={saving}>Cancel</button>
           <button className="btn btn--primary" onClick={save} disabled={saving || !canSave}>
-            {saving ? <span className="spinner" style={{ borderTopColor: '#fff', borderColor: 'rgba(255,255,255,0.3)' }} /> : 'Save changes'}
+            {saving ? <span className="spinner" style={{ borderTopColor: '#fff', borderColor: 'rgba(255,255,255,0.3)' }} /> : retryPending ? 'Retry same stock save' : stockSaved ? 'Save thresholds' : 'Save changes'}
           </button>
         </>
       }
@@ -123,66 +160,81 @@ function StockModal({ item, allSizes = [], branchId, onClose, canSave }) {
       {!canSave && <p role="status">This branch is read-only. The owner must renew before saving stock.</p>}
 
       <fieldset disabled={saving || !canSave} className="workflow-fields" style={{ display: 'grid', gap: 'var(--sp-5)' }}>
-        <div className="stock-preview" role="status">
-          <span>Current <strong>{previous} {unit}</strong></span>
-          <span>Change <strong>{delta > 0 ? '+' : ''}{delta}</strong></span>
-          <span>After saving <strong>{value} {unit}</strong></span>
-        </div>
-        <div>
-          <label className="field-label" style={{ textAlign: 'center', display: 'block' }}>Stock level</label>
-          <div className="inv__stepper">
-            <button className="inv__stepBtn" onClick={() => setValue((v) => Math.max(0, v - 1))} aria-label="Decrease stock"><Minus size={20} /></button>
-            <input
-              className="inv__stepValue num"
-              type="number"
-              min="0"
-              value={value}
-              onChange={(e) => setValue(Math.max(0, Number(e.target.value) || 0))}
-              aria-label="Stock quantity"
-            />
-            <button className="inv__stepBtn" onClick={() => setValue((v) => v + 1)} aria-label="Increase stock"><Plus size={20} /></button>
+        <fieldset disabled={fieldsLocked} style={{ display: 'grid', gap: 'var(--sp-4)', border: 0, padding: 0, margin: 0, minInlineSize: 0 }}>
+          <div>
+            <label className="field-label" htmlFor="stock-mode">Adjustment type</label>
+            <select id="stock-mode" className="input" value={mode} onChange={(e) => setMode(e.target.value)}>
+              <option value="recount">Set exact count</option>
+              <option value="restock">Add stock</option>
+            </select>
+            <p className="card-sub">{mode === 'restock' ? 'Adds units to the latest stock, even if a sale just went through.' : 'If stock changed since opening this form, reopen it and count again.'}</p>
           </div>
-          {delta !== 0 && (
-            <p style={{ textAlign: 'center', marginTop: 8, fontSize: 'var(--text-sm)', fontWeight: 650, color: delta > 0 ? 'var(--success)' : 'var(--danger)' }} className="num">
-              {delta > 0 ? '+' : ''}{delta} {unit} vs current
-            </p>
-          )}
-        </div>
+          <div className="stock-preview" role="status">
+            <span>When opened <strong>{previous} {unit}</strong></span>
+            <span>Change <strong>{delta > 0 ? '+' : ''}{delta}</strong></span>
+            <span>{mode === 'restock' ? 'Estimated after save' : 'Counted stock'} <strong>{estimated(item)} {unit}</strong></span>
+          </div>
+          <div>
+            <label className="field-label" style={{ textAlign: 'center', display: 'block' }}>{mode === 'restock' ? 'Units to add' : 'Stock level'}</label>
+            <div className="inv__stepper">
+              <button className="inv__stepBtn" onClick={() => setValue(Math.max(0, value - 1))} aria-label="Decrease stock"><Minus size={20} /></button>
+              <input
+                className="inv__stepValue num"
+                type="number"
+                min="0"
+                max={MAX_STOCK}
+                step="1"
+                value={value}
+                onChange={(e) => setValue(Math.max(0, Number(e.target.value) || 0))}
+                aria-label="Stock quantity"
+              />
+              <button className="inv__stepBtn" onClick={() => setValue(Math.min(MAX_STOCK, value + 1))} aria-label="Increase stock"><Plus size={20} /></button>
+            </div>
+            {delta !== 0 && (
+              <p style={{ textAlign: 'center', marginTop: 8, fontSize: 'var(--text-sm)', fontWeight: 650, color: delta > 0 ? 'var(--success)' : 'var(--danger)' }} className="num">
+                {delta > 0 ? '+' : ''}{delta} {unit} vs current
+              </p>
+            )}
+          </div>
 
-        {/* ── Per-size stock (labels come from the menu configuration) ── */}
-        {allSizes.length > 1 && (
-          <div className="inv__sizes">
-            <div className="flex-between" style={{ marginBottom: 'var(--sp-2)' }}>
-              <label className="field-label" style={{ margin: 0 }}>Sizes</label>
-              <span className="pill pill--brand num">
-                Total {value + siblings.reduce((sum, s) => sum + Number(siblingStocks[s.id] ?? 0), 0)} {unit}
-              </span>
-            </div>
-            <div className="inv__sizeRow inv__sizeRow--current">
-              <span className="inv__sizeName">{item._sizeName || 'Medium'}<span className="pill pill--neutral" style={{ marginLeft: 8 }}>editing above</span></span>
-              <span className="num" style={{ fontWeight: 700 }}>{value}</span>
-            </div>
-            {siblings.map((s) => (
-              <div className="inv__sizeRow" key={s.id}>
-                <span className="inv__sizeName">{s._sizeName || 'Medium'}<small>Current {Number(s.stock ?? 0)} · Change {Number(siblingStocks[s.id] ?? 0) - Number(s.stock ?? 0)} · After {siblingStocks[s.id] ?? 0}</small></span>
-                <input
-                  className="input num"
-                  style={{ minHeight: 38, width: 110, textAlign: 'center' }}
-                  type="number"
-                  min="0"
-                  value={siblingStocks[s.id] ?? 0}
-                  onChange={(e) => setSiblingStocks((all) => ({ ...all, [s.id]: Math.max(0, Number(e.target.value) || 0) }))}
-                  aria-label={`Stock for ${s._sizeName}`}
-                />
+          {/* ── Per-size stock (labels come from the menu configuration) ── */}
+          {allSizes.length > 1 && (
+            <div className="inv__sizes">
+              <div className="flex-between" style={{ marginBottom: 'var(--sp-2)' }}>
+                <label className="field-label" style={{ margin: 0 }}>Sizes</label>
+                <span className="pill pill--brand num">
+                  Total {allSizes.reduce((sum, row) => sum + estimated(row), 0)} {unit}
+                </span>
               </div>
-            ))}
-          </div>
-        )}
+              <div className="inv__sizeRow inv__sizeRow--current">
+                <span className="inv__sizeName">{item._sizeName || 'Medium'}<span className="pill pill--neutral" style={{ marginLeft: 8 }}>editing above</span></span>
+                <span className="num" style={{ fontWeight: 700 }}>{value}</span>
+              </div>
+              {siblings.map((s) => (
+                <div className="inv__sizeRow" key={s.id}>
+                  <span className="inv__sizeName">{s._sizeName || 'Medium'}<small>When opened {initialCounts[s.id]} · {mode === 'restock' ? 'Estimated after save' : 'Counted stock'} {estimated(s)}</small></span>
+                  <input
+                    className="input num"
+                    style={{ minHeight: 38, width: 110, textAlign: 'center' }}
+                    type="number"
+                    min="0"
+                    max={MAX_STOCK}
+                    step="1"
+                    value={amounts[s.id] ?? 0}
+                    onChange={(e) => setAmount(s.id, Math.max(0, Number(e.target.value) || 0))}
+                    aria-label={`${mode === 'restock' ? 'Units to add' : 'Stock'} for ${s._sizeName}`}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
 
-        <div>
-          <label className="field-label" htmlFor="stock-note">Note (optional)</label>
-          <input id="stock-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Weekly delivery, spoilage, recount…" />
-        </div>
+          <div>
+            <label className="field-label" htmlFor="stock-note">Note (optional)</label>
+            <input id="stock-note" className="input" value={note} maxLength={240} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Weekly delivery, spoilage, recount…" />
+          </div>
+
+        </fieldset>
 
         {canEditThresholds && (
           <>
@@ -241,6 +293,8 @@ function StockModal({ item, allSizes = [], branchId, onClose, canSave }) {
 export default function InventoryPage() {
   const { branchId, inventory, inventoryLoaded, analytics, inventoryResource } = useBranchData();
   const operational = useOperationalAccess();
+  const { workspace, can } = useAuth();
+  const canAdjustStock = operational && can(CAP.ADJUST_STOCK) && Boolean(workspace?.companyId);
   const [search, setSearch] = useState('');
   const [params, setParams] = useSearchParams();
   const requestedStatus = params.get('status');
@@ -392,8 +446,13 @@ export default function InventoryPage() {
                 key={item.id}
                 className={`card card--hover inv-item rise-${Math.min(6, (idx % 6) + 1)}`}
                 style={{ textAlign: 'left', cursor: 'pointer', border: item.status === 'critical' ? '1px solid var(--danger)' : undefined }}
-                onClick={() => { if (operational) setSelected(item); }}
-                disabled={!operational}
+                onClick={() => {
+                  if (canAdjustStock) setSelected({
+                    item, branchId, companyId: workspace.companyId,
+                    sizes: items.filter((row) => row._itemId === item._itemId && row._category === item._category),
+                  });
+                }}
+                disabled={!canAdjustStock}
                 aria-label={`Adjust stock for ${item.productName} ${item._sizeName || 'Medium'}`}
               >
                 <div className="inv-item__head">
@@ -435,12 +494,13 @@ export default function InventoryPage() {
         </div>
       )}
 
-      {selected && (
+      {selected && selected.branchId === branchId && selected.companyId === workspace?.companyId && (
         <StockModal
-          item={selected}
-          allSizes={items.filter((i) => i._itemId === selected._itemId && i._category === selected._category)}
-          branchId={branchId}
-          canSave={operational}
+          item={selected.item}
+          allSizes={selected.sizes}
+          companyId={selected.companyId}
+          branchId={selected.branchId}
+          canSave={canAdjustStock}
           onClose={() => setSelected(null)}
         />
       )}

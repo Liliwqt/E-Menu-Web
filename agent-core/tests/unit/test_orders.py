@@ -212,3 +212,50 @@ def test_http_requires_bearer_token_and_reports_order_readiness():
                                json=request().model_dump(mode="json"))
         assert response.status_code == 200
         assert response.json()["paymentStatus"] == "PAY_AT_COUNTER"
+
+
+def test_counter_retry_binds_the_original_items_and_does_not_reprice_a_committed_order():
+    db = MemoryDatabase()
+    service = FirebaseOrderService(db)
+    body = request()
+    first = service.submit(uid=UID, body=body)
+    other = {"name": "Different coffee", "price": 100, "sizes": {"Medium": 10}}
+    branch(db)["categories"]["Drinks"]["other-coffee"] = other
+    changed = body.items[0].model_copy(update={"itemId": "other-coffee"})
+    before = copy.deepcopy(db.data)
+    with pytest.raises(HTTPException) as exc:
+        service.submit(uid=UID, body=body.model_copy(update={"items": [changed]}))
+    assert exc.value.status_code == 409
+    assert db.data == before
+
+    # A lost receipt must still recover after catalog changes or the last sale.
+    branch(db)["categories"] = {}
+    branch(db)["inventory"] = {}
+    assert service.submit(uid=UID, body=body) == {**first, "duplicate": True}
+
+
+def test_counter_retry_normalizes_centavos_to_the_same_server_price():
+    db = MemoryDatabase()
+    service = FirebaseOrderService(db)
+    body = request()
+    service.submit(uid=UID, body=body)
+    adjusted = body.items[0].model_copy(update={"expectedUnitPrice": 110.001})
+    equivalent = body.model_copy(update={"items": [adjusted], "expectedTotal": 110.001})
+    assert service.submit(uid=UID, body=equivalent)["duplicate"] is True
+    assert stock(db) == 1
+
+
+def test_pre_fingerprint_receipt_recovers_without_catalog_or_second_stock_write():
+    db = MemoryDatabase()
+    service = FirebaseOrderService(db)
+    body = request()
+    first = service.submit(uid=UID, body=body)
+    order = branch(db)["logs"][str(body.orderId)]
+    del order["orderIntent"]
+    branch(db)["categories"] = {}
+    before = copy.deepcopy(db.data)
+    assert service.submit(uid=UID, body=body) == {**first, "duplicate": True}
+    with pytest.raises(HTTPException) as exc:
+        service.submit(uid=UID, body=body.model_copy(update={"expectedTotal": 220}))
+    assert exc.value.status_code == 409
+    assert db.data == before

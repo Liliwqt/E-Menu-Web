@@ -95,7 +95,7 @@ export function AuthProvider({ children }) {
     try {
       const [userNickname, access] = await Promise.all([
         loadUserNickname(firebaseUser.uid),
-        loadAccessContext(firebaseUser.uid, firebaseUser.email),
+        loadAccessContext(firebaseUser.uid),
       ]);
       const currentWorkspace = access?.workspace || null;
       setNickname(userNickname || '');

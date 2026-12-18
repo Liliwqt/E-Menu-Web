@@ -8,8 +8,87 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from touchorders_core.api.orders import decrement_inventory, price_order, restore_inventory, validate_branch_id
+from touchorders_core.api.orders import _stock, decrement_inventory, price_order, restore_inventory, validate_branch_id
 from touchorders_core.api.payment_validation import FINAL_STATES, LEASE_MS, REPLAY_MS, RESERVATION_MS, intent_facts, qr_image
+from touchorders_core.observability.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+def _size_records(branch, category, item):
+    node = branch
+    for key in ("inventory", category, item, "sizes"):
+        node = node.get(key) if isinstance(node, dict) else None
+    return node if isinstance(node, dict) else {}
+
+
+def _units(record):
+    return _stock(record.get("stock", record.get("currentStock")) if isinstance(record, dict) else record)
+
+
+def _reserve_stock(branch, requested):
+    """Measure what changed in this transaction, not what the cart requested."""
+    before = {}
+    for key in requested:
+        category, item, size = key
+        record = _size_records(branch, category, item).get(size)
+        if record is not None:
+            before[key] = _units(record)
+    decrement_inventory(branch, requested)
+    applied = []
+    for (category, item, size), previous in before.items():
+        sizes = _size_records(branch, category, item)
+        record = sizes[size]
+        remaining = _units(record)
+        if previous == remaining:
+            continue
+        # The editable path is not a durable identity: deleting and recreating a
+        # size at the same path must not transfer an old reservation to new stock.
+        if not isinstance(record, dict):
+            record = sizes[size] = {"stock": remaining, "currentStock": remaining}
+        generation = record.get("qrStockGeneration")
+        if not isinstance(generation, str) or not generation:
+            generation = record["qrStockGeneration"] = uuid4().hex
+        applied.append({"categoryId": category, "itemId": item, "size": size,
+                        "quantity": previous - remaining, "generation": generation})
+    return applied
+
+
+def _release_stock(branch, reservation, out, now):
+    """Only credit a documented debit on the same inventory record."""
+    changes = reservation.get("stockChanges") or []
+    legacy = reservation.get("stockChangesVersion") != 2
+    unresolved = []
+    for change in changes:
+        if legacy:
+            # Old ledgers recorded requested units, even for untracked items.
+            if isinstance(change, dict):
+                unresolved.append({k: change[k] for k in ("categoryId", "itemId", "size", "quantity") if k in change})
+            continue
+        record = _size_records(branch, change["categoryId"], change["itemId"]).get(change["size"])
+        if record is None:
+            issue = "record_missing"
+        elif (not isinstance(record, dict) or not change.get("generation")
+                or record.get("qrStockGeneration") != change["generation"]):
+            issue = "record_replaced"
+        else:
+            try:
+                restore_inventory(branch, [change])
+                continue
+            except HTTPException as exc:
+                if exc.status_code != 409:
+                    raise
+                issue = "invalid_stock"
+        unresolved.append({**change, "issue": issue})
+    if legacy or unresolved:
+        # Durable even if the same order ID is retried. Store stock evidence only.
+        reason = "legacy_requested_not_proven" if legacy else "record_missing_changed_or_invalid"
+        key = f"attempt-{reservation.get('attempt') or 1}"
+        branch.setdefault("paymentStockReviews", {}).setdefault(reservation["orderId"], {})[key] = {
+            "status": "open", "createdAt": now, "reason": reason,
+            "quantityBasis": "requested" if legacy else "deducted", "lines": unresolved,
+        }
+        out["stockReviewReason"] = reason
 
 
 class CheckoutOperations:
@@ -27,6 +106,9 @@ class CheckoutOperations:
             operation(root, value, outcome)
             return root
         self.db.reference().transaction(update)
+        if "stockReviewReason" in outcome:
+            logger.warning("qr_stock_review_required", company_id=company, branch_id=branch,
+                           reason=outcome["stockReviewReason"])
         return outcome
 
     def _scope_index(self, root, company, branch, order_id):
@@ -90,13 +172,13 @@ class CheckoutOperations:
             lines, total, changes = price_order(value, body)
             if int(total * 100) < 100:
                 raise HTTPException(409, "QR Ph requires a minimum order total of ₱1.00")
-            decrement_inventory(value, changes)
+            applied = _reserve_stock(value, changes)
             reservation = {"orderId": order_id, "orderNumber": order_id[:8].upper(), "submittedByUid": uid,
                 "companyId": company, "branchId": branch, "customerName": body.customerName, "items": lines,
                 "total": float(total), "amountCentavos": int(total * 100), "status": "creating", "createdAt": now,
                 "expiresAt": 0, "requestFingerprint": fingerprint, "attempt": attempt,
-                "stockChanges": [{"categoryId": c, "itemId": i, "size": s, "quantity": q}
-                                  for (c, i, s), q in changes.items()]}
+                # RTDB elides empty arrays. A version identifies even an empty proven ledger.
+                "stockChangesVersion": 2, "stockChanges": applied}
             value.setdefault("paymentReservations", {})[order_id] = reservation
             root.setdefault("paymentReservationIndex", {})[order_id] = {
                 "version": 2, "companyId": company, "branchId": branch, "submittedByUid": uid,
@@ -243,8 +325,9 @@ class CheckoutOperations:
                     out["reservation"] = current
                     if (current.get("status") == "cancel_requested" and not claim.get("attachStartedAt")
                             and not current.get("providerIntentId") and int(claim.get("leaseUntil") or 0) <= self._now()):
-                        restore_inventory(value, current.get("stockChanges") or [])
-                        current.update(status="cancelled", updatedAt=self._now())
+                        now = self._now()
+                        _release_stock(value, current, out, now)
+                        current.update(status="cancelled", updatedAt=now)
                         claim.update(status="cancelled")
                 return self._change(company, branch, cancel_unattached)["reservation"]
             return reservation
@@ -276,7 +359,7 @@ class CheckoutOperations:
             elif state == "awaiting_payment_method" and int(claim.get("leaseUntil") or 0) <= now and (attrs.get("last_payment_error") or
                     (claim.get("cancelRequestedAt") and not claim.get("attachStartedAt") and int(claim.get("leaseUntil") or 0) <= now)
                     or (current.get("attachStartedAt") and int(current.get("expiresAt") or current["attachStartedAt"] + RESERVATION_MS) <= now)):
-                restore_inventory(value, current.get("stockChanges") or [])
+                _release_stock(value, current, out, now)
                 current.update(status="cancelled" if claim.get("cancelRequestedAt") else
                                "failed" if attrs.get("last_payment_error") else "expired", updatedAt=now)
             else:
@@ -316,15 +399,22 @@ class CheckoutOperations:
 
     def cancel_checkout(self, *, uid, company, branch, order_id):
         validate_branch_id(company, branch)
-        pointer = self.db.reference(f"kioskEnrollments/{uid}").get() or {}
-        if pointer.get("companyId") != company or pointer.get("branchId") != branch:
-            raise HTTPException(403, "Device belongs to another branch")
         def request_cancel(root, value, out):
+            # Check association against the same committed state as the cancellation.
+            pointer = (root.get("kioskEnrollments") or {}).get(uid) or {}
+            if pointer.get("companyId") != company or pointer.get("branchId") != branch:
+                raise HTTPException(403, "Device belongs to another branch")
             current = (value.get("paymentReservations") or {}).get(order_id)
             claim = self._scope_index(root, company, branch, order_id)
             if current is None:
-                if claim and claim.get("submittedByUid") != uid:
-                    raise HTTPException(404, "QR checkout was not found")
+                if claim:
+                    if claim.get("submittedByUid") != uid:
+                        raise HTTPException(404, "QR checkout was not found")
+                    if claim.get("status") == "cancelled" and claim.get("cancelRequestedAt"):
+                        out["missing"] = True  # Idempotent acknowledgement, no new state.
+                        return
+                    raise HTTPException(409, "Existing checkout requires reconciliation")
+                self._assert_checkout_access(root, value, uid, company, branch)
                 # A cancellation can beat a delayed POST. Keep a private tombstone
                 # so that POST cannot create a payable QR after cancellation returns.
                 root.setdefault("paymentReservationIndex", {})[order_id] = {

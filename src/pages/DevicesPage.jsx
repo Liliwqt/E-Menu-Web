@@ -32,11 +32,9 @@ export default function DevicesPage() {
   const { user, workspace, can } = useAuth();
   const { billing, status } = useSubscription();
   const subscriptionActive = isSubscriptionActive(billing);
-  // Two separate questions, both required: the plan has to include multi-device,
-  // and the role has to be allowed to manage devices. hasFeature() alone was
-  // only ever the first one, so a staff account on a subscribed branch saw the
-  // register, enable/disable and deregister controls.
-  const canManage = can(CAP.MANAGE_DEVICES) && hasFeature(billing, FEATURE.MULTI_DEVICES);
+  // Turning off access is available to the same roles even after billing expires.
+  const canManage = can(CAP.MANAGE_DEVICES);
+  const canEnable = canManage && hasFeature(billing, FEATURE.MULTI_DEVICES);
   const [devices, setDevices] = useState({});
   const [loading, setLoading] = useState(true);
   const [workingUid, setWorkingUid] = useState(null);
@@ -62,10 +60,6 @@ export default function DevicesPage() {
     setError('');
     setWorkingUid(deviceUid);
     try {
-      // Enable used to write only the branch and member records, leaving the root
-      // pointer the tablet reads switched off — so the row said Active while the
-      // device could never enrol itself again. One helper turns all four records
-      // the same way, in both directions.
       await setDeviceActive(user.uid, branchId, deviceUid, !currentlyActive);
     } catch (err) {
       setError(err.message || 'Could not update device status.');
@@ -136,8 +130,8 @@ export default function DevicesPage() {
           <AlertTriangle size={18} />
           <div>
             <strong>Active plan required.</strong> Multi-device management is part of the
-            active plan. You can see the devices already registered, but adding or
-            re-registering devices requires an active subscription.
+            active plan. You can still disable registered devices, but activating
+            one requires an active subscription.
             <button
               type="button"
               className="ks__noticeLink"
@@ -166,7 +160,7 @@ export default function DevicesPage() {
         </div>
       </section>
 
-      {canManage && (
+      {canEnable && (
         <button type="button" className="ks__register" onClick={() => setShowRegister(true)}>
           <Plus size={16} /> Register device
         </button>
@@ -209,7 +203,7 @@ export default function DevicesPage() {
                   <span className={`ks__statusBadge ${device.isActive ? 'is-on' : 'is-off'}`}>
                     {device.isActive ? 'Active' : 'Disabled'}
                   </span>
-                  {canManage && (
+                  {canManage && (device.isActive || canEnable) && (
                     <>
                       <button
                         type="button"
@@ -223,14 +217,16 @@ export default function DevicesPage() {
                           <><RefreshCw size={14} /> Enable</>
                         )}
                       </button>
-                      <button
-                        type="button"
-                        className="ks__btn ks__btn--danger"
-                        onClick={() => setConfirmDeregister(device)}
-                        disabled={workingUid === device.uid}
-                      >
-                        Deregister
-                      </button>
+                      {device.isActive && (
+                        <button
+                          type="button"
+                          className="ks__btn ks__btn--danger"
+                          onClick={() => setConfirmDeregister(device)}
+                          disabled={workingUid === device.uid}
+                        >
+                          Deregister
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

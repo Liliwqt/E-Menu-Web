@@ -4,27 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/**
- * Deregistering a device and enabling it again have to be the same switch.
- *
- * A device is four records. The device trusts one of them: AuthManager
- * .loadEnrollment() reads `kioskEnrollments/{uid}/isActive` and configures a branch
- * only when it is true, so a false or missing node leaves a restarting tablet at
- * PENDING_REGISTRATION showing its UID. The order rules trust another: a device may
- * write an order only while `branches/{branchId}/kiosks/{uid}/isActive` is true.
- * (Both paths keep their original `kiosk` spelling — they are persisted keys.)
- *
- * Deregistering wrote all four off, and enabling wrote two of them back. The root
- * pointer therefore stayed false, and the page called the device Active while the
- * tablet could no longer find its branch — recoverable only by pasting its UID into
- * the register form again, which is the opposite of what the row offered. The
- * dialog meanwhile promised re-provisioning ("the tablet will need to be set up
- * again") for the one thing the page could undo with a click.
- *
- * These read the source rather than running it, the same heuristic trade as
- * okCheckWiring.test.js: they catch a call going missing, not a call being wrong.
- */
-
+// Catch UI entry points drifting from the shared atomic enrollment writer.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const workspaceApi = fs.readFileSync(path.join(here, 'workspaceApi.js'), 'utf8');
 const devicesPage = fs.readFileSync(
@@ -41,19 +21,15 @@ function functionBody(source, name) {
   return next === -1 ? rest : rest.slice(0, next + 1);
 }
 
-test('the switch writes the branch record the order rules read', () => {
-  const body = functionBody(workspaceApi, 'setDeviceActive');
-  assert.match(body, /branchPath\(workspace\?\.companyId, branchId\)\}/,
-    'the branch device list must be written by the shared switch');
+test('register, enable, and disable share one enrollment writer', () => {
+  for (const operation of ['registerDevice', 'setDeviceActive']) {
+    assert.match(functionBody(workspaceApi, operation), /writeDeviceEnrollment\(database, /);
+  }
 });
 
-test('the switch writes the root pointer the tablet itself reads', () => {
-  const body = functionBody(workspaceApi, 'setDeviceActive');
-  // The root pointer has no company prefix — the device reads it before it knows
-  // which company it belongs to. An enable that skips it is the bug this file
-  // exists for, so the unscoped path must be written here, in the same switch.
-  assert.match(body, /`kioskEnrollments\/\$\{deviceUid\}`/,
-    'the root pointer must be written by the shared switch');
+test('activation needs a plan, but disabling a device does not', () => {
+  assert.match(devicesPage, /const canEnable = canManage && hasFeature/);
+  assert.match(devicesPage, /canManage && \(device\.isActive \|\| canEnable\)/);
 });
 
 test('deregistering is the off position of that one switch', () => {

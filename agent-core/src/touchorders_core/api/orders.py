@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import time
@@ -28,6 +29,41 @@ def _money(value) -> Decimal:
     if not number.is_finite() or number < 0:
         raise HTTPException(409, "Current menu price is invalid")
     return number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _cents(value) -> int:
+    return int(_money(value) * 100)
+
+
+def _order_intent(body) -> str:
+    """Bind a new receipt to the validated request, independent of menu changes."""
+    intent = {
+        "company": body.companyId, "branch": body.branchId, "id": str(body.orderId),
+        "name": body.customerName, "method": body.paymentMethod,
+        "manualQrRevision": str(body.manualQrRevision) if body.manualQrRevision else None,
+        "totalCentavos": _cents(body.expectedTotal),
+        "items": sorted(
+            (line.categoryId, line.itemId, line.size, line.quantity, _cents(line.expectedUnitPrice))
+            for line in body.items
+        ),
+    }
+    encoded = json.dumps(intent, sort_keys=True, separators=(",", ":")).encode()
+    return "v1:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _matches_legacy_receipt(receipt: dict, body) -> bool:
+    """Old receipts lack catalog IDs. Compare what they did record, without repricing."""
+    try:
+        return (
+            receipt.get("customerName") == body.customerName
+            and receipt.get("manualQrRevision") == (str(body.manualQrRevision) if body.manualQrRevision else None)
+            and _cents(receipt.get("total")) == _cents(body.expectedTotal)
+            and sorted((line.get("size") or "", line["quantity"], _cents(line["price"]))
+                       for line in receipt["items"])
+            == sorted((line.size, line.quantity, _cents(line.expectedUnitPrice)) for line in body.items)
+        )
+    except (AttributeError, TypeError, KeyError, HTTPException):
+        return False
 
 
 def _stock(value) -> int:
@@ -150,6 +186,7 @@ class FirebaseOrderService:
         company, branch = body.companyId, body.branchId
         validate_branch_id(company, branch)
         self.check_external_access(uid, company, branch)
+        intent = _order_intent(body)
         outcome = {"duplicate": False}
         attempts = 0
         path = f"{company}/branches/{branch}"
@@ -180,6 +217,13 @@ class FirebaseOrderService:
                     raise HTTPException(409, "Order ID is already in use")
                 if existing.get("paymentMethod") != body.paymentMethod:
                     raise HTTPException(409, "This order was submitted using another payment method")
+                recorded_intent = existing.get("orderIntent")
+                matches = (
+                    recorded_intent == intent if recorded_intent is not None
+                    else _matches_legacy_receipt(existing, body)
+                )
+                if not matches:
+                    raise HTTPException(409, "This order ID already belongs to a different cart")
                 outcome["duplicate"] = True
                 outcome["order"] = existing
                 # Returning the identical branch is safe for idempotence; the
@@ -206,6 +250,7 @@ class FirebaseOrderService:
                 raise HTTPException(400, "A manual QR reference cannot be used for counter payment")
             order = {
                 "orderId": str(body.orderId), "submittedByUid": uid,
+                "orderIntent": intent,
                 "orderNumber": str(body.orderId)[:8].upper(),
                 "customerName": body.customerName, "items": lines,
                 "total": float(total), "paymentMethod": body.paymentMethod,

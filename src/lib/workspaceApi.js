@@ -1,7 +1,8 @@
-import { get, ref, serverTimestamp, set, update, remove } from 'firebase/database';
+import { get, ref, serverTimestamp, set, update } from 'firebase/database';
 import { database } from './firebase';
 import { PLAN_STARTER, SUBSCRIPTION_STATUS, TRIAL_DURATION_MS } from './planFeatures';
 import { resolveRole } from './permissions';
+import { writeDeviceEnrollment, writeTeamAssignment, writeTeamRemoval } from './accessUpdates';
 
 export { isAiEnabled } from './planFeatures';
 
@@ -69,7 +70,7 @@ export async function loadWorkspace(uid) {
  * effective role for their active branch. Role resolution is fail-closed, so a
  * missing or unreadable record yields no role rather than elevated access.
  */
-export async function loadAccessContext(uid, email) {
+export async function loadAccessContext(uid) {
   if (!uid) return { workspace: null, role: null, companyId: null, branchId: null };
 
   const accountSnapshot = await get(ref(database, `accounts/${uid}`));
@@ -103,7 +104,7 @@ export async function loadAccessContext(uid, email) {
     branchId,
     isCompanyOwner,
     branchRole,
-    role: resolveRole({ email, accountRole: account.role, isCompanyOwner, branchRole }),
+    role: resolveRole({ isCompanyOwner, branchRole }),
   };
 }
 
@@ -313,7 +314,7 @@ export async function addBranchToWorkspace({
   const branchId = createBranchId(company, name);
   const companyId = currentWorkspace.companyId;
   if (!companyId) throw new Error('This workspace is missing its company ID.');
-  if ((await get(ref(database, branchPath(companyId, branchId)))).exists()) {
+  if ((await get(ref(database, `${branchPath(companyId, branchId)}/branchProfile`))).exists()) {
     throw new Error('That branch identifier is already in use. Please try again.');
   }
 
@@ -444,100 +445,18 @@ export async function deleteBranchToWorkspace(uid, branchId) {
 }
 
 export async function registerDevice(uid, branchId, deviceName, deviceUid) {
-  if (!uid || !branchId || !deviceUid) {
-    throw new Error('uid, branchId, and deviceUid are required to register a device.');
-  }
-  const name = cleanText(deviceName, 60) || 'Device';
-  const now = serverTimestamp();
-
   const workspace = await loadWorkspace(uid);
-  // NOTE: `kioskUid` below is a persisted database FIELD name and `kiosks`/
-  // `kioskEnrollments` are persisted paths. They must keep that spelling even
-  // though the JavaScript variable is now called `deviceUid`.
-  await update(ref(database, `${branchPath(workspace?.companyId, branchId)}/kiosks/${deviceUid}`), {
-    kioskUid: deviceUid,
-    name,
-    registeredAt: now,
-    lastActiveAt: now,
-    isActive: true,
-  });
-
-  await update(ref(database, `${workspace.companyId}/users/${uid}/kiosks/${deviceUid}`), {
-    kioskUid: deviceUid,
-    name,
-    registeredAt: now,
-    lastActiveAt: now,
-    isActive: true,
-  });
-  // Full enrollment record lives under the company (cleaner DB); the root index is
-  // a tiny pointer that lets an unprovisioned device discover its company/branch.
-  await update(ref(database, `${workspace.companyId}/kioskEnrollments/${deviceUid}`), {
-    kioskUid: deviceUid,
-    companyId: workspace.companyId,
-    branchId,
-    name,
-    registeredAt: now,
-    lastActiveAt: now,
-    isActive: true,
-    updatedAt: now,
-  });
-  await update(ref(database, `kioskEnrollments/${deviceUid}`), {
-    companyId: workspace.companyId,
-    branchId,
-    isActive: true,
-    updatedAt: now,
+  return writeDeviceEnrollment(database, {
+    companyId: workspace?.companyId, branchId, deviceUid, isActive: true,
+    name: cleanText(deviceName, 60) || 'Device', timestamp: serverTimestamp(),
   });
 }
 
-/**
- * Turns a registered device on or off across every record the enrolment uses.
- *
- * A device is not one record but four: the branch's device list (what the Devices
- * page draws), the registering member's own copy, the company's enrolment record,
- * and the tiny root pointer a tablet reads before it knows its company. The device
- * consults only the last one — AuthManager.loadEnrollment() asks
- * `kioskEnrollments/{uid}` for `isActive` and configures a branch only when it is
- * true — while the order rules consult the branch record, since a device may write
- * an order only while `{branch}/kiosks/{uid}/isActive` is true.
- *
- * Deregistering wrote all four off. Enabling wrote two of them back, so the root
- * pointer stayed false: the page showed the device Active while the tablet could no
- * longer find its branch, and nothing short of pasting its UID into the register
- * form again would fix it. Both directions now go through this one switch, which is
- * what makes "Deregister" something the page can also undo.
- *
- * No rule changes are needed for the extra two writes: they are allowed for exactly
- * the roles that may already write the branch record (the branch's owner or manager,
- * or the company owner), which is the same set `registerDevice` writes them with.
- */
 export async function setDeviceActive(uid, branchId, deviceUid, isActive) {
-  if (!uid || !branchId || !deviceUid) return;
   const workspace = await loadWorkspace(uid);
-  const active = Boolean(isActive);
-  const now = serverTimestamp();
-
-  // The branch record first: it is the one the order rules read, so the lockout
-  // (or the restoration) starts at the first write rather than the last.
-  await update(ref(database, `${branchPath(workspace?.companyId, branchId)}/kiosks/${deviceUid}`), {
-    isActive: active,
-    lastActiveAt: now,
-  });
-  await update(ref(database, `${workspace.companyId}/users/${uid}/kiosks/${deviceUid}`), {
-    isActive: active,
-    lastActiveAt: now,
-  });
-  // Full enrolment record, informational for the portal: nothing reads its isActive.
-  await update(ref(database, `${workspace.companyId}/kioskEnrollments/${deviceUid}`), {
-    isActive: active,
-    lastActiveAt: now,
-    updatedAt: now,
-  });
-  // The root pointer the device itself reads. `false` here — or a deleted node —
-  // leaves a restarting device at PENDING_REGISTRATION showing its UID, which is
-  // what "deregistered" has to mean for the device.
-  await update(ref(database, `kioskEnrollments/${deviceUid}`), {
-    isActive: active,
-    updatedAt: now,
+  return writeDeviceEnrollment(database, {
+    companyId: workspace?.companyId, branchId, deviceUid, isActive,
+    timestamp: serverTimestamp(),
   });
 }
 
@@ -567,184 +486,49 @@ function assertTeamRole(role) {
 }
 
 /**
- * Steps a replaced manager down to staff.
- *
- * Role is read from three records, so all three have to move together. Leaving
- * any one behind leaves the old role in force: the branch roster is what the
- * rules read for menu, settings and threshold writes, and the company record is
- * what resolveRole() reads at sign-in. Either one alone is enough to keep the
- * capabilities the owner believed they had taken away.
- *
- * Returns false when a record could not be changed, so the caller can say so
- * rather than report a clean replacement that did not happen.
- */
-async function demoteBranchManager({ companyId, branchId, memberUid }) {
-  const results = await Promise.allSettled([
-    update(ref(database, `${companyId}/branches/${branchId}/users/${memberUid}`), {
-      role: 'staff',
-      updatedAt: serverTimestamp(),
-    }),
-    update(ref(database, `${companyId}/users/${memberUid}`), {
-      role: 'staff',
-      companyRole: 'staff',
-      updatedAt: serverTimestamp(),
-    }),
-    update(ref(database, `accounts/${memberUid}`), {
-      role: 'staff',
-      updatedAt: serverTimestamp(),
-    }),
-  ]);
-  return results.every((result) => result.status === 'fulfilled');
-}
-
-/**
- * Provisions a branch manager or staff member.
- *
- * `provisionAuthAccount` must have already created the Firebase Auth user; this
- * function only writes data. Keeping the two apart means a failed database write
- * leaves an orphaned auth user (recoverable) rather than a half-built membership.
- *
- * A manager replaces the branch's existing manager, who steps down to staff. The
- * return value reports whether that handover completed, so the caller can say so
- * instead of implying the old manager's access is gone when it is not.
+ * Firebase Auth creates a team sign-in first. The three RTDB membership
+ * records (and any manager handover) then commit together or not at all.
  */
 export async function provisionTeamMember({
-  ownerUid,
-  companyId,
-  branchId,
-  memberUid,
-  email,
-  displayName,
-  role,
-  branchName,
+  ownerUid, companyId, branchId, memberUid, email, displayName, role, branchName,
 }) {
   if (!companyId || !branchId || !memberUid) {
-    throw new Error('companyId, branchId and memberUid are required.');
+    throw new Error('Company, branch, and member are required.');
   }
   assertTeamRole(role);
-
-  const now = serverTimestamp();
-  const name = cleanText(displayName, 80);
-  const memberEmail = cleanText(email, 160);
-
-  // A branch has one manager, and branchProfile/managerUid is the record the
-  // rules read to decide who may enrol devices and add staff.
-  let replacedManagerUid = null;
-
-  if (role === 'manager') {
-    // Read the incumbent before overwriting it — afterwards it reads back as the
-    // member being added. A read that fails is treated as "no manager", because
-    // refusing to add a manager at all is the worse outcome.
-    const managerRef = ref(database, `${companyId}/branches/${branchId}/branchProfile/managerUid`);
-    const incumbent = await get(managerRef)
-      .then((snap) => (snap.exists() ? snap.val() : null))
-      .catch(() => null);
-
-    if (incumbent && incumbent !== memberUid) replacedManagerUid = incumbent;
-
-    // Recorded before the membership row, so the branch always advertises who
-    // manages it.
-    await set(managerRef, memberUid);
-  }
-
-  await set(ref(database, `${companyId}/branches/${branchId}/users/${memberUid}`), {
-    uid: memberUid,
-    email: memberEmail,
-    role,
-    addedBy: ownerUid || '',
-    addedAt: now,
-  });
-
-  // Membership and branch navigation live in the personal workspace.
-  // Billing is read only from billingEntitlements by the subscription provider.
-  const branchProfile = await get(ref(database, `${companyId}/branches/${branchId}/branchProfile`))
-    .then((snap) => (snap.exists() ? snap.val() : null))
-    .catch(() => null);
-
+  const branch = branchPath(companyId, branchId);
+  const timestamp = serverTimestamp();
+  const snapshot = await get(ref(database, `${branch}/branchProfile`));
+  const profile = snapshot.val() || {};
+  const replacedManagerUid = role === 'manager' && profile.managerUid && profile.managerUid !== memberUid
+    ? profile.managerUid : null;
   const workspace = {
     companyId,
     branchId,
     branchName: branchName || branchId,
     businessName: branchName || branchId,
-    companyName: branchProfile?.companyName || '',
+    companyName: profile.companyName || '',
     onboardingComplete: true,
-    createdAt: now,
+    createdAt: timestamp,
   };
-
-  await set(ref(database, `${companyId}/users/${memberUid}`), {
-    uid: memberUid,
-    email: memberEmail,
-    displayName: name,
-    companyId,
-    companyRole: role,
-    role,
-    branchIds: { [branchId]: true },
-    workspace,
-    createdAt: now,
-    updatedAt: now,
+  await writeTeamAssignment(database, {
+    companyId, branchId, memberUid, actorUid: ownerUid, email: cleanText(email, 160),
+    displayName: cleanText(displayName, 80), role, workspace, timestamp, replacedManagerUid,
   });
-
-  // Written last: once this exists the account can sign in and resolve its role,
-  // so a failure here simply means the invitee cannot log in yet.
-  await set(ref(database, `accounts/${memberUid}`), {
-    uid: memberUid,
-    companyId,
-    activeBranchId: branchId,
-    role,
-    updatedAt: now,
-  });
-
-  // The handover happens after the new manager can sign in. A failure here leaves
-  // the branch with two managers rather than none, which the caller reports — a
-  // branch with no manager at all would be the harder failure to recover from.
-  const replacedDemoted = replacedManagerUid
-    ? await demoteBranchManager({ companyId, branchId, memberUid: replacedManagerUid })
-    : false;
-
-  return { memberUid, replacedManagerUid, replacedDemoted };
+  return { memberUid, replacedManagerUid, replacedDemoted: Boolean(replacedManagerUid) };
 }
 
-/**
- * Revokes a team member's access.
- *
- * Removal deletes the records the member needs to resolve a role, which is
- * fail-closed: with no membership row there is no branch role, and with no
- * company record there is no company. The Firebase Auth user is left in place —
- * deleting it needs the Admin SDK, and an auth user with no records can do
- * nothing.
- *
- * The account record is removed too, because leaving it behind leaves the person
- * signed in to a company they are no longer part of — they keep a role, so the
- * app shows them a business to set up instead of a plain sign-in screen. That
- * deletion used to fail against the rules for every owner and was swallowed, so
- * the caller is told whether it worked rather than having it assumed.
- */
 export async function removeTeamMember({ companyId, branchId, memberUid, isManager }) {
   if (!companyId || !branchId || !memberUid) {
-    throw new Error('companyId, branchId and memberUid are required.');
+    throw new Error('Company, branch, and member are required.');
   }
-
-  // Roster and company first: these are the records the rules read, so access is
-  // gone even if the rest of the removal cannot complete.
-  await remove(ref(database, `${companyId}/branches/${branchId}/users/${memberUid}`));
-  await remove(ref(database, `${companyId}/users/${memberUid}`));
-
-  const accountRemoved = await remove(ref(database, `accounts/${memberUid}`))
-    .then(() => true)
-    .catch(() => false);
-
-  if (isManager) {
-    const managerRef = ref(database, `${companyId}/branches/${branchId}/branchProfile/managerUid`);
-    const snapshot = await get(managerRef).catch(() => null);
-    if (snapshot?.val() === memberUid) {
-      await remove(managerRef);
-    }
-  }
-
-  return { accountRemoved };
+  const branch = branchPath(companyId, branchId);
+  const clearManager = isManager
+    && (await get(ref(database, `${branch}/branchProfile/managerUid`))).val() === memberUid;
+  await writeTeamRemoval(database, { companyId, branchId, memberUid, clearManager });
+  return { accountRemoved: true };
 }
 
-/** The members of a branch, as an array of membership records. */
 export async function loadBranchMembers(companyId, branchId) {
   if (!companyId || !branchId) return [];
   const snapshot = await get(ref(database, `${companyId}/branches/${branchId}/users`)).catch(() => null);
