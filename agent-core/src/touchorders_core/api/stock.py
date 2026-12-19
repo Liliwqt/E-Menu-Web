@@ -6,7 +6,8 @@ import json
 
 from fastapi import HTTPException
 
-from touchorders_core.api.lifecycle import assert_open, member_role, utc_ms
+from touchorders_core.api.branch_membership import active_branch_role, snapshot_value
+from touchorders_core.api.lifecycle import assert_open, utc_ms
 from touchorders_core.api.orders import _stock
 
 MAX_STOCK = 1_000_000
@@ -15,18 +16,11 @@ MAX_STOCK = 1_000_000
 def _authorize(root, uid, company_id, branch_id, now):
     business = root.get(company_id) or {}
     branch = (business.get("branches") or {}).get(branch_id) or {}
-    profile = branch.get("branchProfile") or {}
-    company_member = (business.get("users") or {}).get(uid)
-    branch_member = (branch.get("users") or {}).get(uid) or {}
-    role = member_role(root, company_id, branch_id, uid)
-    # Ownership follows the canonical owner records, not a role value alone.
-    owner = ((business.get("companyProfile") or {}).get("ownerUids") or {}).get(uid) is True
-    assigned_manager = role == "manager" and profile.get("managerUid") == uid
-    active_member = (assigned_manager or role == "staff") and branch_member.get("isActive") is not False
-    if (
-        not profile or not isinstance(company_member, dict) or company_member.get("isActive") is False
-        or not (owner or active_member)
-    ):
+    profile = branch.get("branchProfile")
+    role = active_branch_role(
+        lambda path: snapshot_value(root, path), uid=uid, company=company_id, branch=branch_id,
+    )
+    if not isinstance(profile, dict) or not profile or role is None:
         raise HTTPException(403, "Stock adjustments require access to this branch")
     tombstones = (root.get("deletionTombstones") or {}).get(company_id) or {}
     if (root.get("lifecycleMaintenance") or {}).get("enabled") is True or branch_id in tombstones or "_business" in tombstones:

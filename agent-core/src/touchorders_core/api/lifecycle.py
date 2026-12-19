@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 import zipfile
@@ -28,6 +29,9 @@ BLOCKED = {"closing", "deleting", "deleted"}
 FINAL_PAYMENT = {"paid", "succeeded", "cancelled", "expired", "failed", "refunded"}
 LOGGER = logging.getLogger(__name__)
 PRIVATE_ROOTS = ("billingEntitlements", "subscriptionPayments", "premiumInsights", "aiUsage", "aiRequests", "paymentRefunds")
+EXPORT_BRANCH_FIELDS = ("branchProfile", "categories", "inventory", "logs", "deletedLogs", "users", "kiosks", "lifecycle")
+EXPORT_SCOPED_FIELDS = ("billingEntitlements", "subscriptionPayments", "premiumInsights", "lifecycleAudit")
+MAX_EXPORT_BYTES = 50_000_000
 
 
 def utc_ms():
@@ -219,6 +223,8 @@ class LifecycleService:
     def __init__(self, db, *, clock=utc_ms, mailer=None, storage=None, auth=None, destructive=False):
         self.db, self.clock, self.mailer, self.storage, self.auth = db, clock, mailer, storage, auth
         self.destructive = destructive
+        # Only one read/encode/store operation per worker; no new shared RTDB state.
+        self._export_slot = threading.BoundedSemaphore(1)
 
     def _transaction(self, change, lease_id=None):
         started = time.monotonic()
@@ -368,21 +374,49 @@ class LifecycleService:
         self._transaction(change)
         return {"status": "active", "subscriptionExtended": False}
 
+    def _require_export_owner(self, uid, company):
+        if self.db.reference(f"{company}/companyProfile/ownerUids/{uid}").get() is not True:
+            raise HTTPException(403, "Only the business owner can perform this action")
+
+    def _export_branch_keys(self, company, branch):
+        path = f"{company}/branches"
+        if branch is not None:
+            # A branch export does not need even the names of sibling branches.
+            keys = self.db.reference(f"{path}/{branch}").get(shallow=True)
+            if not isinstance(keys, dict) or not keys:
+                raise HTTPException(404, "Branch not found")
+            return [branch]
+        keys = self.db.reference(path).get(shallow=True)
+        if not isinstance(keys, dict) or not keys:
+            raise HTTPException(404, "No branches to export")
+        return sorted(keys)
+
     def export(self, uid, company, branch=None):
+        _validate_read_uid(uid)
+        if not _valid_scope_id(company, "company-") or (branch is not None and not _valid_scope_id(branch, "branch-")):
+            raise HTTPException(400, "Invalid export scope")
         if not self.storage:
             raise HTTPException(503, "Private export storage is not configured")
-        root = self.db.reference("/").get() or {}
-        require_owner(root, company, uid)
-        branches = (root[company].get("branches") or {})
-        selected = {branch: branches[branch]} if branch in branches else branches if branch is None else None
-        if selected is None:
-            raise HTTPException(404, "Branch not found")
-        data = {"companyId": company, "companyProfile": root[company].get("companyProfile"), "branches": {}}
-        for b, value in selected.items():
-            data["branches"][b] = {k: copy.deepcopy(value.get(k)) for k in (
-                "branchProfile", "categories", "inventory", "logs", "deletedLogs", "users", "kiosks", "lifecycle")}
-            for key in ("billingEntitlements", "subscriptionPayments", "premiumInsights", "lifecycleAudit"):
-                data["branches"][b][key] = ((root.get(key) or {}).get(company) or {}).get(b)
+        self._require_export_owner(uid, company)
+        if not self._export_slot.acquire(blocking=False):
+            raise HTTPException(429, "An export is already being prepared. Try again shortly.",
+                                headers={"Retry-After": "10"})
+        try:
+            return self._build_export(uid, company, branch)
+        finally:
+            self._export_slot.release()
+
+    def _build_export(self, uid, company, branch):
+        selected = self._export_branch_keys(company, branch)
+        if not all(_valid_scope_id(key, "branch-") for key in selected):
+            raise HTTPException(409, "Invalid branch records; export individual branches")
+        data = {"companyId": company, "companyProfile": self.db.reference(f"{company}/companyProfile").get(),
+                "branches": {}}
+        for b in selected:
+            path = f"{company}/branches/{b}"
+            value = {key: self.db.reference(f"{path}/{key}").get() for key in EXPORT_BRANCH_FIELDS}
+            value.update({key: self.db.reference(f"{key}/{company}/{b}").get() for key in EXPORT_SCOPED_FIELDS})
+            data["branches"][b] = value
         # A strict denylist is applied even within allowlisted datasets.
         forbidden = {"password", "pin", "pinHash", "token", "secret", "privateKey", "webhookSecret", "clientKey",
                      "verificationEvidence", "requestFingerprint", "providerPayload", "qrImage", "providerPaymentId"}
@@ -392,8 +426,8 @@ class LifecycleService:
                     word in k.lower() for word in ("password", "secret", "token", "credential", "privatekey"))}
             return [scrub(v) for v in value] if isinstance(value, list) else value
         data = scrub(data)
-        raw = json.dumps(data, ensure_ascii=False, indent=2)
-        if len(raw.encode()) > 50_000_000:
+        raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+        if len(raw) > MAX_EXPORT_BYTES:
             raise HTTPException(413, "Export exceeds the safe size limit; export individual branches")
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -414,13 +448,34 @@ class LifecycleService:
                         writer.writerow(["'" + c if c.startswith(("=", "+", "-", "@")) else c for c in cells])
                     archive.writestr(f"{b}/{kind}.csv", csv_file.getvalue())
         content = buffer.getvalue()
-        if len(content) > 50_000_000:
+        if len(content) > MAX_EXPORT_BYTES:
             raise HTTPException(413, "Export exceeds the safe size limit; export individual branches")
+
+        def recheck_scope():
+            self._require_export_owner(uid, company)
+            if not set(selected).issubset(self._export_branch_keys(company, branch)):
+                raise HTTPException(404, "An exported branch is no longer available")
+
+        # Scoped reads are not a database-wide snapshot. Check that ownership
+        # and the original branches still exist before publishing any archive.
+        recheck_scope()
         export_id = str(uuid.uuid4())
-        self.storage.put(f"exports/{export_id}", content)
+        object_path = f"exports/{export_id}"
+        self.storage.put(object_path, content)
+        try:
+            recheck_scope()
+        except Exception:
+            # No download record was written. If cleanup fails, the existing
+            # private-object expiration job removes the orphan.
+            try:
+                self.storage.delete(object_path)
+            except Exception:
+                LOGGER.warning("lifecycle_export_cleanup_deferred")
+            raise
+        expires_at = self.clock() + DAY
         self.db.reference(f"lifecycleExports/{export_id}").set({"uid": uid, "companyId": company,
-            "branchId": branch or "", "branchIds": list(selected), "expiresAt": self.clock() + DAY})
-        return {"exportId": export_id, "expiresAt": self.clock() + DAY, "status": "ready"}
+            "branchId": branch or "", "branchIds": selected, "expiresAt": expires_at})
+        return {"exportId": export_id, "expiresAt": expires_at, "status": "ready"}
 
     def download(self, uid, export_id):
         if not self.storage:
@@ -449,8 +504,7 @@ class LifecycleService:
         company = record['companyId']
 
         def require_access():
-            if self.db.reference(f'{company}/companyProfile/ownerUids/{uid}').get() is not True:
-                raise HTTPException(403, "Only the business owner can perform this action")
+            self._require_export_owner(uid, company)
             branches = self.db.reference(f'{company}/branches').get(shallow=True)
             if not isinstance(branches, dict) or any(key not in branches for key in included):
                 raise HTTPException(404, "Export contains deleted records")

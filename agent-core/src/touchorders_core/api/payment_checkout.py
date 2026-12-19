@@ -14,6 +14,32 @@ from touchorders_core.observability.logging import get_logger
 
 logger = get_logger(__name__)
 
+_SETTLED_CHECKOUT = {"paid", "refunded"}
+_SETTLED_ORDER = {"PAID_CONFIRMED", "REFUND_PENDING", "REFUNDED"}
+
+
+def _owned_paid_order(order, uid):
+    return (isinstance(order, dict) and order.get("submittedByUid") == uid
+            and order.get("paymentMethod") == "QRPH" and order.get("paymentStatus") in _SETTLED_ORDER)
+
+
+def _status_required(code, detail):
+    # An existing payment may be settled. Never signal the kiosk to abandon
+    # this order and start a new payment just because this retry was rejected.
+    return HTTPException(409, detail, headers={
+        "X-Payment-Operation": "status-required", "X-Payment-Error": code,
+        "Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+def _require_original_cart(fingerprint, *stored):
+    known = [digest for digest in stored if isinstance(digest, str) and digest]
+    if not known:
+        raise _status_required("cart-fingerprint-unavailable",
+                               "The original cart cannot be verified. Check this order's existing payment status.")
+    if any(digest != fingerprint for digest in known):
+        raise _status_required("cart-mismatch",
+                               "This order ID belongs to a different cart. Check the original order's payment status.")
+
 
 def _size_records(branch, category, item):
     node = branch
@@ -152,22 +178,37 @@ class CheckoutOperations:
         def reserve(root, value, out):
             self._assert_checkout_access(root, value, uid, company, branch)
             claim = self._scope_index(root, company, branch, order_id)
-            if claim.get("cancelRequestedAt") and not (value.get("paymentReservations") or {}).get(order_id):
-                raise HTTPException(409, "This checkout was cancelled before creation",
-                                    headers={"X-Payment-Operation": "not-started"})
+            existing = (value.get("paymentReservations") or {}).get(order_id)
+            if claim.get("submittedByUid") not in (None, uid) or (existing and existing.get("submittedByUid") != uid):
+                raise HTTPException(409, "Order ID is already in use")
+            settled_claim = claim.get("status") in _SETTLED_CHECKOUT
+            settled_reservation = existing and existing.get("status") in _SETTLED_CHECKOUT
+            frozen = claim.get("settledRequestFingerprint") if settled_claim else None
             existing_order = (value.get("logs") or {}).get(order_id)
-            if existing_order:
-                if (existing_order.get("submittedByUid") != uid or existing_order.get("paymentMethod") != "QRPH"
-                        or existing_order.get("paymentStatus") not in {"PAID_CONFIRMED", "REFUND_PENDING", "REFUNDED"}):
+            if existing_order is not None:
+                if not _owned_paid_order(existing_order, uid):
                     raise HTTPException(409, "Order ID is already in use")
+                # Old paid logs never retained the original cart. Only use the
+                # corresponding settled reservation as a fallback, not today's menu
+                # or the user-supplied retry as a new fingerprint.
+                reservation_fingerprint = None
+                if (settled_reservation and existing.get("providerPaymentId")
+                        and existing["providerPaymentId"] == existing_order.get("providerPaymentId")):
+                    reservation_fingerprint = existing.get("requestFingerprint")
+                _require_original_cart(fingerprint, frozen, reservation_fingerprint)
                 out["order"] = existing_order
                 return
-            existing = (value.get("paymentReservations") or {}).get(order_id)
-            if existing and (existing.get("submittedByUid") != uid or existing.get("requestFingerprint") != fingerprint):
-                raise HTTPException(409, "Order ID is already in use")
-            if existing and existing.get("status") not in {"expired", "cancelled", "failed"}:
-                out["reservation"] = existing
-                return
+            if settled_claim and not settled_reservation:
+                raise _status_required("receipt-unavailable",
+                                       "A payment is recorded for this order. Ask staff to check its receipt before retrying.")
+            if claim.get("cancelRequestedAt") and not existing:
+                raise HTTPException(409, "This checkout was cancelled before creation",
+                                    headers={"X-Payment-Operation": "not-started"})
+            if existing:
+                _require_original_cart(fingerprint, existing.get("requestFingerprint"), frozen)
+                if existing.get("status") not in {"expired", "cancelled", "failed"}:
+                    out["reservation"] = existing
+                    return
             attempt = int((existing or {}).get("attempt") or 0) + 1
             lines, total, changes = price_order(value, body)
             if int(total * 100) < 100:
@@ -346,6 +387,10 @@ class CheckoutOperations:
             current.setdefault("branchId", branch)
             if state == "succeeded":
                 current.update(status="paid", providerPaymentId=payment_id, paidAt=now, updatedAt=now)
+                if current.get("requestFingerprint"):
+                    # Persist the original cart's binding alongside the private
+                    # settled claim, independently of the reservation and receipt.
+                    claim["settledRequestFingerprint"] = current["requestFingerprint"]
                 lifecycle = value.get("lifecycle") or {}
                 if lifecycle and lifecycle.get("status") not in {"closing", "deleting", "deleted"}:
                     lifecycle.update(lastActivityAt=now, status="active")
@@ -382,20 +427,24 @@ class CheckoutOperations:
                 # Keep the minimal scope claim so another business cannot reuse its ID.
         return self._change(company, branch, apply)["reservation"]
 
-    def _owned_reservation(self, uid, company, branch, order_id):
+    def checkout_status(self, *, uid, company, branch, order_id):
         validate_branch_id(company, branch)
         # Confirmation of an existing payment must not require renewing a plan.
         pointer = self.db.reference(f"kioskEnrollments/{uid}").get() or {}
         if pointer.get("companyId") != company or pointer.get("branchId") != branch:
             raise HTTPException(403, "Device belongs to another branch")
-        reservation = self.db.reference(f"{company}/branches/{branch}/paymentReservations/{order_id}").get() or {}
-        if reservation.get("submittedByUid") != uid:
-            raise HTTPException(404, "QR checkout was not found")
-        return reservation
-
-    def checkout_status(self, *, uid, company, branch, order_id):
-        self._owned_reservation(uid, company, branch, order_id)
-        return self._public_checkout(self._reconcile(company, branch, order_id))
+        path = f"{company}/branches/{branch}"
+        reservation = self.db.reference(f"{path}/paymentReservations/{order_id}").get()
+        if reservation is not None:
+            if not isinstance(reservation, dict) or reservation.get("submittedByUid") != uid:
+                raise HTTPException(404, "QR checkout was not found")
+            return self._public_checkout(self._reconcile(company, branch, order_id))
+        # Status is a lookup by original order ID, not an assertion that a new
+        # cart was paid. An owned legacy receipt is usable even without a digest.
+        order = self.db.reference(f"{path}/logs/{order_id}").get()
+        if _owned_paid_order(order, uid):
+            return self._public_order(order)
+        raise HTTPException(404, "QR checkout was not found")
 
     def cancel_checkout(self, *, uid, company, branch, order_id):
         validate_branch_id(company, branch)

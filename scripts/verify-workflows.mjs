@@ -68,7 +68,9 @@ const server = await createServer({
       if (id.endsWith('/src/lib/firebase.js')) return code
         .replace("import { getDatabase }", "import { getDatabase, connectDatabaseEmulator }")
         .replace('export const database = getDatabase(firebaseApp);', `export const database = getDatabase(firebaseApp); connectDatabaseEmulator(database, '127.0.0.1', 9000, { mockUserToken: {sub:window.__uxRole || 'staff', user_id:window.__uxRole || 'staff'} });`)
-        .replace('auth.currentUser?.getIdToken()', 'Promise.resolve(window.__uxToken)')
+        .replace('const token = await auth.currentUser?.getIdToken();', 'const token = await Promise.resolve(window.__uxToken);')
+        // The loopback FastAPI fixture accepts roles independently of emulator authentication.
+        .replace('getToken: () => auth.currentUser?.getIdToken()', 'getToken: () => Promise.resolve(window.__uxRole)')
         .replace('const rtdb = databaseURL ? new URL(databaseURL) : null;', 'const rtdb = new URL("http://127.0.0.1:9000/");')
         .replace('url.startsWith(databaseURL)', 'url.startsWith("http://127.0.0.1:9000/")')
         .replace('`${databaseURL}/${encoded}.json`', '`http://127.0.0.1:9000/${encoded}.json?ns=demo-menu-kiosk`');
@@ -150,6 +152,42 @@ try {
     await page.getByLabel('Availability',{exact:true}).selectOption('available');
     await page.getByText('No menu items match',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Clear filters',exact:true}).first().click();
+    if (role === 'owner') {
+      // Use the real portal + authenticated catalog service for structure.
+      // Browser stock/category structure writes are denied by the installed rules.
+      await page.getByText('Add category',{exact:true}).click();
+      await page.getByLabel('New category name').fill('Browser fixture');
+      await page.getByRole('button',{name:'Create category',exact:true}).click();
+      const created = page.locator('.menu__cat').filter({hasText:'Browser fixture'});
+      await created.waitFor();
+      await page.getByRole('button',{name:'Add item',exact:true}).click();
+      const item = page.getByRole('dialog',{name:'Add menu item'});
+      await item.getByLabel('Name *',{exact:true}).fill('Local fixture item');
+      await item.getByLabel('Base Price (₱) *',{exact:true}).fill('75');
+      await item.getByLabel('Category *',{exact:true}).selectOption('Browser fixture');
+      await item.getByRole('button',{name:'Add item',exact:true}).click();
+      await item.waitFor({state:'hidden'});
+      await page.getByRole('button',{name:'Edit Local fixture item',exact:true}).waitFor();
+      const branchPath=company+'/branches/'+branch;
+      assert.equal((await api(branchPath+'/inventory/Browser%20fixture/local_fixture_item/sizes/Medium')).stock,1);
+      await created.getByRole('button',{name:'Rename',exact:true}).click();
+      await created.getByLabel('New name for Browser fixture').fill('Renamed fixture');
+      await created.getByRole('button',{name:'Save',exact:true}).click();
+      const renamed = page.locator('.menu__cat').filter({hasText:'Renamed fixture'});
+      await renamed.waitFor();
+      assert.equal(await api(branchPath+'/inventory/Browser%20fixture'),null);
+      assert.equal((await api(branchPath+'/inventory/Renamed%20fixture/local_fixture_item/sizes/Medium')).stock,1);
+      await renamed.getByRole('button',{name:'Delete Local fixture item',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Delete permanently',exact:true}).click();
+      await page.getByRole('dialog').waitFor({state:'hidden'});
+      assert.equal(await api(branchPath+'/inventory/Renamed%20fixture/local_fixture_item'),null);
+      await renamed.getByRole('button',{name:'Delete',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Delete permanently',exact:true}).click();
+      await page.getByRole('dialog').waitFor({state:'hidden'});
+      assert.equal(await api(branchPath+'/categories/Renamed%20fixture'),null);
+      assert.equal(Object.keys(await api(branchPath+'/catalogStockOperations')).length,5);
+      console.log('PASS owner: server catalog create, stock initialization, rename and delete');
+    }
     if (role === 'staff') {
       // Hold a rejected REST write long enough to exercise pending/double clicks.
       let writes=0;
@@ -345,6 +383,13 @@ try {
     const ownerPage = ownerSession.page;
     const subscriptionBefore = await api(`billingEntitlements/${company}`);
     await ownerPage.getByRole('button',{name:'Download this branch',exact:true}).click();
+    const exportDialog = ownerPage.getByRole('dialog',{name:'Confirm sign-in to download records',exact:true});
+    const confirmExport = exportDialog.getByRole('button',{name:'Confirm and download',exact:true});
+    assert.equal(await confirmExport.isDisabled(), true);
+    await exportDialog.getByLabel('Confirm your password').fill('fixture-password');
+    const downloadEvent = ownerPage.waitForEvent('download');
+    await confirmExport.click();
+    assert.equal((await downloadEvent).suggestedFilename(), 'touch-business-export.zip');
     await ownerPage.getByText('Download ready.',{exact:true}).waitFor();
     await ownerPage.getByRole('button',{name:'Cancel branch subscription',exact:true}).click();
     await ownerPage.getByLabel('Confirm your password').fill('fixture-password');

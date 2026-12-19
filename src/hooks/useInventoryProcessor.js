@@ -4,22 +4,16 @@ import { ref, onValue, off } from 'firebase/database';
 import {
   extractMenuItems,
   readStock,
-  syncInventoryWithMenu,
+  initializeMissingInventory,
   syncMenuAvailabilityFromData,
 } from '../lib/inventoryApi';
 
-export function useInventoryProcessor(branchId, enabled = true) {
+export function useInventoryProcessor(branchId, enabled = true, canInitialize = false) {
   useEffect(() => {
     if (!branchId || !enabled) return;
 
-    // Android device orders create their log entry and decrement tracked stock in the same
-    // Firebase multi-location update. The dashboard is intentionally read/sync-only here:
-    // consuming logs in the browser would double-decrement device inventory and make stock
-    // depend on an open management session.
-    syncInventoryWithMenu(branchId, 'inventory-processor', { syncAvailability: false }).catch(error => {
-      console.error('Failed to sync inventory records:', error);
-    });
-
+    // Orders and inventory mutations are server-owned. This feed only
+    // derives availability and requests authorized, insert-only legacy repair.
     const categoriesRef = ref(database, `${branchDataPath(branchId)}/categories`);
     const inventoryRef = ref(database, `${branchDataPath(branchId)}/inventory`);
 
@@ -99,7 +93,7 @@ export function useInventoryProcessor(branchId, enabled = true) {
     };
 
     const ensureInventoryRecords = () => {
-      if (!hasCategories || !hasInventory || isEnsuringInventory) return;
+      if (!canInitialize || !hasCategories || !hasInventory || isEnsuringInventory) return;
 
       const menuItems = extractMenuItems(latestCategories);
       const hasMissingInventory = Object.entries(menuItems).some(([compositeKey, menuData]) => {
@@ -108,12 +102,12 @@ export function useInventoryProcessor(branchId, enabled = true) {
         const invItem = latestInventory?.[catName]?.[itemId] || {};
         const invSizes = invItem.sizes || {};
         const menuSizes = menuData.sizes ? Object.keys(menuData.sizes) : ['Medium'];
-        return menuSizes.some(sizeName => !invSizes[sizeName]);
+        return menuSizes.some(sizeName => !Object.hasOwn(invSizes, sizeName));
       });
       if (!hasMissingInventory) return;
 
       isEnsuringInventory = true;
-      syncInventoryWithMenu(branchId, 'availability-sync', { syncAvailability: false })
+      initializeMissingInventory(branchId)
         .catch((error) => {
           console.error('Failed to sync inventory records for menu items:', error);
         })
@@ -144,7 +138,7 @@ export function useInventoryProcessor(branchId, enabled = true) {
       off(categoriesRef, 'value', categoryHandler);
       off(inventoryRef, 'value', inventoryHandler);
     };
-  }, [branchId, enabled]);
+  }, [branchId, enabled, canInitialize]);
 }
 
 export default useInventoryProcessor;

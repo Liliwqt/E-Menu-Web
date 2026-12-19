@@ -126,7 +126,7 @@ function StockModal({ item, allSizes, companyId, branchId, onClose, canSave }) {
       // A threshold save is separate. If it fails after a stock commit, retry only thresholds.
       if (canEditThresholds && thresholdChanged) {
         try {
-          await updateInventoryItem(branchId, item.id, { warningLevel: warnLevel, criticalLevel: critLevel, unit });
+          await updateInventoryItem(branchId, item, { warningLevel: warnLevel, criticalLevel: critLevel, unit });
         } catch (e) {
           if (adjustmentConfirmed) throw new Error('Stock was saved. Alert thresholds did not save; retry to update thresholds only.');
           throw e;

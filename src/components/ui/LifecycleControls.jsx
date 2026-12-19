@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useSubscription } from '../../context/SubscriptionContext';
 import { CAP } from '../../lib/permissions';
-import { cancelSubscription, closeBusiness, recoverBusiness, downloadBusinessExport, reauthenticateLifecycle } from '../../lib/lifecycleApi';
+import { cancelSubscription, closeBusiness, recoverBusiness, downloadBusinessExport, reauthenticateBusinessExport, reauthenticateLifecycle } from '../../lib/lifecycleApi';
+import { isEmbeddedInApp } from '../../lib/deviceBridge';
 import Modal from './Modal';
 
 export default function LifecycleControls() {
@@ -18,12 +19,23 @@ export default function LifecycleControls() {
   const [message, setMessage] = useState('');
   useEffect(() => { setAction(null); setPassword(''); setMessage(''); setBusy(false); pending.current = false; }, [scope]);
   if (!can(CAP.MANAGE_BILLING)) return null;
+  const exportAction = action?.startsWith('export-');
+  const confirmWithGoogle = exportAction && user?.provider === 'google';
+  function dismissAction() { setAction(null); setPassword(''); setMessage(''); }
+  function requestExport(kind) {
+    if (isEmbeddedInApp()) return run(kind);
+    setPassword('');
+    setMessage('');
+    setAction(kind);
+  }
   async function run(kind) {
     if (pending.current) return;
     pending.current = true; setBusy(true); setMessage('');
     const startedScope = scope;
     try {
-      if (!kind.startsWith('export')) await reauthenticateLifecycle(password);
+      if (kind.startsWith('export-')) {
+        if (!isEmbeddedInApp()) await reauthenticateBusinessExport(password, user?.provider);
+      } else await reauthenticateLifecycle(password);
       if (currentScope.current !== startedScope) return;
       if (kind === 'cancel') await cancelSubscription(companyId, branchId);
       else if (kind === 'close') await closeBusiness(companyId);
@@ -41,18 +53,21 @@ export default function LifecycleControls() {
   return <section className="sub__cancellation" aria-label="Business records and access">
     <h2>Records and access</h2>
     <p>Download your records before closing. Closure stops new writes immediately and allows 30 days for recovery. Deleted records may remain in inaccessible backups for up to 30 days.</p>
-    <button type="button" className="btn" disabled={busy} onClick={() => run('export-branch')}>Download this branch</button>{' '}
-    <button type="button" className="btn" disabled={busy} onClick={() => run('export-business')}>Download whole business</button>{' '}
+    <button type="button" className="btn" disabled={busy} onClick={() => requestExport('export-branch')}>Download this branch</button>{' '}
+    <button type="button" className="btn" disabled={busy} onClick={() => requestExport('export-business')}>Download whole business</button>{' '}
     <button type="button" className="btn" disabled={busy} onClick={() => setAction('cancel')}>Cancel branch subscription</button>{' '}
     <button type="button" className="btn" disabled={busy} onClick={() => setAction('close')}>Close business</button>{' '}
     {['closing', 'inactivity_grace'].includes(lifecycle?.status) && <button type="button" className="btn" disabled={busy} onClick={() => setAction('recover')}>Recover access</button>}
     <p role="status" aria-live="polite">{busy ? 'Working…' : message}</p>
-    {action && <Modal open title={action === 'cancel' ? 'Cancel subscription' : action === 'close' ? 'Close business' : 'Recover access'} onClose={() => { if (!busy) setAction(null); }}>
-      <p>{action === 'cancel' ? 'Subscription access and new writes stop immediately. Your records remain. Cancellation does not issue a refund.' : action === 'close' ? 'All branches stop accepting new writes. Export or recover within 30 days; otherwise deletion follows.' : 'Recover this closure without extending or renewing a subscription.'}</p>
-      <label htmlFor="lifecycle-password">Confirm your password</label>
-      <input id="lifecycle-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
-      <button type="button" className="btn" disabled={busy || !password} onClick={() => run(action)}>{busy ? 'Saving…' : 'Confirm'}</button>
-      <button type="button" className="btn" disabled={busy} onClick={() => setAction(null)}>Keep current access</button>
+    {action && <Modal open title={exportAction ? 'Confirm sign-in to download records' : action === 'cancel' ? 'Cancel subscription' : action === 'close' ? 'Close business' : 'Recover access'} onClose={() => { if (!busy) dismissAction(); }}>
+      <p>{exportAction ? 'Confirm your sign-in before downloading this private archive.' : action === 'cancel' ? 'Subscription access and new writes stop immediately. Your records remain. Cancellation does not issue a refund.' : action === 'close' ? 'All branches stop accepting new writes. Export or recover within 30 days; otherwise deletion follows.' : 'Recover this closure without extending or renewing a subscription.'}</p>
+      {confirmWithGoogle ? <p>Use the same Google account you signed in with.</p> : <>
+        <label htmlFor="lifecycle-password">Confirm your password</label>
+        <input id="lifecycle-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
+      </>}
+      {exportAction && message && <p role="alert">{message}</p>}
+      <button type="button" className="btn" disabled={busy || (!confirmWithGoogle && !password)} onClick={() => run(action)}>{busy ? 'Working…' : confirmWithGoogle ? 'Continue with Google' : exportAction ? 'Confirm and download' : 'Confirm'}</button>
+      <button type="button" className="btn" disabled={busy} onClick={dismissAction}>{exportAction ? 'Cancel download' : 'Keep current access'}</button>
     </Modal>}
   </section>;
 }

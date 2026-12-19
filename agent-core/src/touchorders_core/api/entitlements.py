@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException
 
+from touchorders_core.api.branch_membership import active_branch_role
 from touchorders_core.billing import (
     AI_ALLOWANCE,
     PREMIUM_MODES,
@@ -51,17 +52,14 @@ class FirebaseEntitlementService:
         )
         if lifecycle.get("billingBlocked") is True:
             raise HTTPException(403, "Branch billing is blocked")
-        if not self.db.reference(f"{company}/branches/{branch}/branchProfile").get():
+        profile = self.db.reference(f"{company}/branches/{branch}/branchProfile").get()
+        if not isinstance(profile, dict) or not profile:
             raise HTTPException(403, "Branch is unavailable")
-        owner = (
-            self.db.reference(f"{company}/companyProfile/ownerUids/{uid}").get() is True
-        )
-        manager = (
-            self.db.reference(f"{company}/branches/{branch}/users/{uid}/role").get()
-            == "manager"
-        )
-        member = self.db.reference(f"{company}/users/{uid}").get()
-        if not member or not (owner or manager):
+
+        def read(path):
+            return self.db.reference(path).get()
+
+        if active_branch_role(read, uid=uid, company=company, branch=branch) not in {"owner", "manager"}:
             raise HTTPException(
                 403, "Branch AI access is restricted to owners and managers"
             )
@@ -87,9 +85,6 @@ class FirebaseEntitlementService:
         )
         if mode not in modes:
             raise HTTPException(403, "This AI feature requires a higher plan")
-        profile = (
-            self.db.reference(f"{company}/branches/{branch}/branchProfile").get() or {}
-        )
         period_start = current_period_start(
             entitlement, now, profile.get("timezone") or "Asia/Manila"
         )

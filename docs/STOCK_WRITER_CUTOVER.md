@@ -1,0 +1,17 @@
+# Retiring browser stock writers
+
+This local review patch starts at E-Menu-Web 8a85b31067e2091f190bbb4045a0a0b098aff1de. No public deployment, Firebase data, payment configuration, or installer changed.
+
+## Paired change
+
+- The authenticated catalog route now performs menu insert/edit/rename/delete and matching stock initialization in one transaction. Threshold changes and insert-only repair use the same role/scope and entitlement checks as the stock service, with the stricter requirement of a company owner or the branch's current manager. Counts, existing unknown metadata, and QR inventory generation markers are preserved. The server records both a protected operation and the menu audit entry. The portal retries an uncertain response once using the original operation ID.
+- The matching RTDB rules deny browser writes to stock, inventory history, menu structure, and menu audit. Existing readers keep their prior scoped grants. Staff may still toggle the availability fields on an existing item; those fields do not write counts or permit structural changes. The older portal's direct menu and stock controls will be denied after cutover rather than partly updating a menu.
+- A missing tracked row keeps the prior initial default of one unit; a legacy flat base count is copied only when there is an unambiguous Medium row. Recounts/restocks still use the existing order-independent adjustment service. Menu edits do not delete unoffered size inventory automatically, to avoid recording an unapproved stock write-off. Conflicting destination/orphan stock requires operator review rather than silent replacement. Historical adjustment entries keep their original category labels.
+- An affected item/category cannot be moved or deleted while a QR stock hold is unsettled. Refunds, order checkout, QR settlement, native client API shapes and authentication are not changed here. A repair scans and inserts at most 200 missing size rows in one request.
+- Existing scripts that seed or delete through portal credentials, including scripts/seed-test-branch.mjs, are not production-safe release tools. They are not migrated here. Use only approved scoped administration or disposable demo data; do not copy a production database into tests.
+
+## Gate before any future rollout
+
+1. Run the complete candidate in an isolated Firebase project and environment. Test current owner/manager role, staff availability, menu create/edit/rename/delete, photos, thresholds, recount/restock retries, branch transitions, and the current installed kiosk clients. Test an old management tab: it should be refused for direct writes after the candidate rules, not leave stock or menus half changed.
+2. The backend and its catalog endpoint must be available before serving the new portal. The portal and rules are a compatible pair, not an atomic cross-service upload. Confirm QR intake/holds are safely handled, then coordinate the management edit window, publish only approved portal bytes with existing verified downloads, apply the matching rules, and reload older tabs/kiosk setup WebViews before resuming edits.
+3. Do not widen browser permissions on a fallback or mix old and new QR settlement workers. Preserve existing stock counts, reservations and audit records when planning a rollback. Confirm the policy publication gate, exact CDN assets, installer links, and readiness separately; emulator evidence does not establish production readiness.

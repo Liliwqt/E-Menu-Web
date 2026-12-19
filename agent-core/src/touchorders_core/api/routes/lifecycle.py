@@ -73,11 +73,13 @@ async def recover(body: Confirmation, identity=Depends(require_device_identity),
 
 @router.post("/exports")
 async def export(body: Scope, identity=Depends(require_device_identity), api=Depends(service)):
+    recent(identity)
     return await run_in_threadpool(api.export, identity.uid, body.companyId, body.branchId)
 
 
 @router.get("/exports/{export_id}")
 async def download(export_id: str, identity=Depends(require_device_identity), api=Depends(service)):
+    recent(identity)
     data = await run_in_threadpool(api.download, identity.uid, export_id)
     return Response(data, media_type="application/zip", headers={"Cache-Control": "no-store",
                     "Content-Disposition": 'attachment; filename="touch-business-export.zip"'})

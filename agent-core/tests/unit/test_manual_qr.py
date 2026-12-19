@@ -42,6 +42,7 @@ class ScopedReference(Reference):
 class Database(LifecycleDatabase):
     def __init__(self):
         super().__init__()
+        self.data[C]['branches'][B]['branchProfile'] = {'ownerUid': 'owner', 'managerUid': 'manager'}
         self.paths = []
         self.reads = []
         self.transactions = []
@@ -60,7 +61,8 @@ def test_paused_read_only_fetches_own_access_branch_keys_and_qr(uid):
     db.data[C]['branches'][B]['manualPaymentQr'] = {'enabled': True, 'label': 'Branch A', 'internal': 'private'}
     assert ManualQrService(db).get(uid, C, B) == {'enabled': True, 'label': 'Branch A'}
     assert set(db.reads) <= {
-        (f'{C}/companyProfile/ownerUids/{uid}', False), (f'{BRANCH_PATH}/users/{uid}/role', False),
+        (f'{C}/users/{uid}', False), (f'{C}/companyProfile/ownerUids/{uid}', False),
+        (f'{BRANCH_PATH}/users/{uid}', False), (f'{BRANCH_PATH}/branchProfile/managerUid', False),
         (BRANCH_PATH, True), (QR_PATH, False),
     }
     assert not db.transactions
@@ -81,6 +83,28 @@ def test_access_lost_during_read_never_returns_the_qr(loss, expected):
     with pytest.raises(HTTPException) as error:
         ManualQrService(db).get('manager' if loss == 'manager' else 'owner', C, B)
     assert error.value.status_code == expected
+
+
+@pytest.mark.parametrize('during', ['read', 'save'])
+def test_manager_handover_is_rechecked_during_an_in_flight_qr_action(during):
+    db = Database()
+    api = ManualQrService(db)
+    saved = api.save('owner', C, B, None, image(), 'Branch QR')
+    branch = db.data[C]['branches'][B]
+
+    def handover():
+        branch['branchProfile']['managerUid'] = 'new-manager'
+
+    if during == 'read':
+        db.after_qr_read = handover
+        operation = lambda: api.get('manager', C, B)
+    else:
+        db.before_commit = handover
+        operation = lambda: api.save('manager', C, B, saved['revision'])
+    with pytest.raises(HTTPException) as denied:
+        operation()
+    assert denied.value.status_code == 403
+    assert branch['manualPaymentQr']['revision'] == saved['revision']
 
 
 @pytest.mark.parametrize('uid,company,branch', [
@@ -143,7 +167,8 @@ def test_save_reads_only_access_and_policy_before_one_atomic_root_update():
     assert saved['enabled'] is True
     assert db.transactions == ['']
     assert set(db.reads) <= {
-        (f'{C}/companyProfile/ownerUids/manager', False), (f'{BRANCH_PATH}/users/manager/role', False),
+        (f'{C}/users/manager', False), (f'{C}/companyProfile/ownerUids/manager', False),
+        (f'{BRANCH_PATH}/users/manager', False), (f'{BRANCH_PATH}/branchProfile/managerUid', False),
         (BRANCH_PATH, True), ('lifecycleMaintenance/enabled', False),
         (f'deletionTombstones/{C}/_business', False), (f'deletionTombstones/{C}/{B}', False),
         (f'{C}/lifecycle', False), (f'{BRANCH_PATH}/lifecycle', False),
@@ -191,8 +216,9 @@ def test_upload_and_remove_require_current_branch_owner_or_manager(uid, company,
         assert db.data == before
     assert not db.transactions
     assert set(db.reads) <= {
-        (f'{company}/companyProfile/ownerUids/{uid}', False),
-        (f'{company}/branches/{branch}/users/{uid}/role', False),
+        (f'{company}/users/{uid}', False), (f'{company}/companyProfile/ownerUids/{uid}', False),
+        (f'{company}/branches/{branch}/users/{uid}', False),
+        (f'{company}/branches/{branch}/branchProfile/managerUid', False),
     }
 
 

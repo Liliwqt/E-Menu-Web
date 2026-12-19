@@ -11,7 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   onCategoriesChange, addCategory, removeCategory, renameCategory,
   addItemToFirebase, updateItem, deleteItem, setBestSeller, setItemAvailability,
-  compressImage, updateImageInFirebase, onMenuLogsChange,
+  compressImage, onMenuLogsChange,
 } from '../lib/menuApi';
 import ReadState from '../components/ui/ReadState';
 import { CAP } from '../lib/permissions';
@@ -46,11 +46,18 @@ function ItemModal({ mode, branchId, category, itemKey, item, categories, onClos
   async function pickImage(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    setError('');
+    if (file.size > 20 * 1024 * 1024) { setError('Pick a photo under 20 MB.'); return; }
     const reader = new FileReader();
+    reader.onerror = () => setError('This photo could not be opened.');
     reader.onload = async () => {
-      const compressed = await compressImage(reader.result);
-      setImagePreview(compressed);
-      setImageChanged(true);
+      try {
+        const compressed = await compressImage(reader.result);
+        setImagePreview(compressed);
+        setImageChanged(true);
+      } catch (error) {
+        setError(error.message);
+      }
     };
     reader.readAsDataURL(file);
   }
@@ -83,22 +90,15 @@ function ItemModal({ mode, branchId, category, itemKey, item, categories, onClos
     saveLock.current = true;
     setSaving(true);
     try {
-      const sizesObj = buildSizesObject();
+      const payload = {
+        name: name.trim(), price: Number(price), sizes: buildSizesObject(),
+        ...(description.trim() ? { description: description.trim() } : {}),
+        ...(imagePreview && imageChanged ? { imageUrl: imagePreview } : {}),
+      };
       if (mode === 'add') {
-        const id = slugify(name);
-        const payload = { name: name.trim(), price: Number(price), available: true, sizes: sizesObj };
-        if (description.trim()) payload.description = description.trim();
-        if (imagePreview && imageChanged) payload.imageUrl = imagePreview;
-        await addItemToFirebase(branchId, targetCategory, id, payload);
+        await addItemToFirebase(branchId, targetCategory, slugify(name), payload);
       } else {
-        // Preserve every existing field; only overwrite what was edited.
-        const payload = { ...item, name: name.trim(), price: Number(price), sizes: sizesObj };
-        if (description.trim()) payload.description = description.trim();
-        else delete payload.description;
         await updateItem(branchId, category, itemKey, payload);
-        if (imageChanged && imagePreview) {
-          await updateImageInFirebase(branchId, category, itemKey, imagePreview);
-        }
       }
       onClose();
     } catch (e) {
@@ -264,7 +264,6 @@ export default function MenuPage() {
   const [newCategory, setNewCategory] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   // Which category is being renamed, and the value in its input. Renaming is a
   // small edit on one screen, so it happens in place rather than in a dialog.
   const [renaming, setRenaming] = useState('');
@@ -304,26 +303,14 @@ export default function MenuPage() {
     return () => { active = false; stop(); };
   }, [branchId, logsOpen, auditAttempt]);
 
-  // `fn` may return how much of the action it managed to complete. A menu edit
-  // also has to move the matching stock, which is stored separately — if that
-  // half failed, the entry is gone from the menu but its stock row is still on the
-  // Inventory screen, and saying nothing would leave the reader to discover it
-  // there and wonder which screen is lying.
   const actionLock = useRef(false);
   async function run(label, fn) {
     if (actionLock.current) return;
     actionLock.current = true;
     setBusy(label);
     setError('');
-    setNotice('');
     try {
-      const result = await fn();
-      if (result?.inventoryCleared === false) {
-        setNotice(
-          'The menu change was saved, but stock cleanup was incomplete. '
-          + 'Check the Inventory screen before making further stock changes.'
-        );
-      }
+      await fn();
     } catch (e) {
       setError(e.message || 'Action failed.');
     } finally {
@@ -336,10 +323,9 @@ export default function MenuPage() {
     const next = renameValue.trim();
     if (!next || next === current) return;
     run('rencat', async () => {
-      const result = await renameCategory(branchId, current, next);
+      await renameCategory(branchId, current, next);
       setRenaming('');
       setRenameValue('');
-      return result;
     });
   }
 
@@ -394,8 +380,7 @@ export default function MenuPage() {
         <label>Availability<select aria-label="Availability" className="select" value={availabilityFilter} onChange={(e) => setAvailabilityFilter(e.target.value)}><option value="all">All items</option><option value="available">Available</option><option value="soldout">Sold out</option></select></label>
         {filtering && <button className="btn btn--secondary" onClick={clearFilters}>Clear filters</button>}
       </div>
-      {error && <div className="login__error" role="alert" style={{ marginBottom: 'var(--sp-4)' }}>{error}</div>}
-      {notice && <div className="notice" role="status" style={{ marginBottom: 'var(--sp-4)' }}>{notice}</div>}
+      {error && !confirmDelete && <div className="login__error" role="alert" style={{ marginBottom: 'var(--sp-4)' }}>{error}</div>}
 
       {loaded && !readError && (
         <div className="menu__results">
@@ -466,7 +451,7 @@ export default function MenuPage() {
                       </button>
                     )}
                     {canDeleteCategory && renaming !== cat && (
-                      <button className="btn btn--ghost btn--sm" style={{ color: 'var(--danger)' }} onClick={() => setConfirmDelete({ category: cat })}>
+                      <button className="btn btn--ghost btn--sm" style={{ color: 'var(--danger)' }} onClick={() => { setError(''); setConfirmDelete({ category: cat }); }}>
                         <Trash2 size={13} /> Delete
                       </button>
                     )}
@@ -578,7 +563,7 @@ export default function MenuPage() {
                                 <button
                                   className="btn btn--ghost btn--sm"
                                   style={{ color: 'var(--danger)', marginLeft: 'auto' }}
-                                  onClick={() => setConfirmDelete({ category: cat, itemKey: key, item })}
+                                  onClick={() => { setError(''); setConfirmDelete({ category: cat, itemKey: key, item }); }}
                                   aria-label={`Delete ${item.name}`}
                                 >
                                   <Trash2 size={13} />
@@ -622,14 +607,12 @@ export default function MenuPage() {
             <button
               className="btn btn--danger"
               onClick={() => run('delete', async () => {
-                // Returned so run() can report a delete whose stock cleanup did
-                // not land. The dialog closes either way — the menu change has
-                // happened, and holding it open would suggest otherwise.
-                const result = confirmDelete.itemKey
-                  ? await deleteItem(branchId, confirmDelete.category, confirmDelete.itemKey)
-                  : await removeCategory(branchId, confirmDelete.category);
+                if (confirmDelete.itemKey) {
+                  await deleteItem(branchId, confirmDelete.category, confirmDelete.itemKey);
+                } else {
+                  await removeCategory(branchId, confirmDelete.category);
+                }
                 setConfirmDelete(null);
-                return result;
               })}
               disabled={busy === 'delete'}
             >
@@ -637,9 +620,11 @@ export default function MenuPage() {
             </button>
           </>
         }
-      />
+      >
+        {error && <p role="alert">{error}</p>}
+      </Modal>
 
-      <Modal open={logsOpen} onClose={() => setLogsOpen(false)} title="Menu change log" subtitle="Audit trail of every menu edit" size="lg">
+      <Modal open={logsOpen} onClose={() => setLogsOpen(false)} title="Menu change log" subtitle="Server audit of catalog and inventory settings" size="lg">
         {auditStatus !== 'ready' ? <ReadState label="change log" resource={{ status: auditStatus, retry: () => setAuditAttempt((n) => n + 1) }} /> : menuLogs.length === 0 ? (
           <p className="card-sub">No menu changes recorded yet.</p>
         ) : (
@@ -651,7 +636,7 @@ export default function MenuPage() {
               <div className="alert-row" key={log.id}>
                 <span style={{ flex: 1, color: 'var(--text-2)' }}>{log.action}</span>
                 <span className="muted" style={{ fontSize: 'var(--text-xs)', flexShrink: 0 }}>
-                  {log.email?.split('@')[0]} · {log.timestamp ? new Date(log.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
+                  {log.email?.split('@')[0] || 'Verified staff'} · {log.timestamp ? new Date(log.timestamp).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
                 </span>
               </div>
             ))}

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase/app';
 import {
-  connectDatabaseEmulator, getDatabase, get, goOffline, ref, serverTimestamp, update,
+  connectDatabaseEmulator, getDatabase, get, goOffline, ref, serverTimestamp, set, update,
 } from 'firebase/database';
 import { writeDeviceEnrollment, writeTeamAssignment, writeTeamRemoval } from './accessUpdates.js';
 import { resolveRole } from './permissions.js';
@@ -151,13 +151,29 @@ test('scoped access and enrollment rules (loopback only)', {
     }
     assert.equal((await get(ref(staff, `${branch}/users/${staffUid}`))).exists(), true);
     await update(ref(staff, `${companyId}/users/${staffUid}`), { displayName: 'Changed name' });
-    await update(ref(staff, `${branch}/inventory/Drinks/tea`), { stock: 5 });
     const manager = newClient(t, managerUid);
     assert.equal((await get(ref(manager, `${branch}/users`))).size, 3);
     assert.equal((await get(ref(manager, `${branch}/menuLogs`))).exists(), true);
     const owner = newClient(t, ownerUid);
     assert.equal((await get(ref(owner, `${otherBranch}/logs`))).exists(), true);
     await assert.rejects(get(ref(owner, `${otherBranch}/paymentReservations`)), denied);
+  });
+
+  await t.test('stock and catalog structure are server-owned; staff availability still works', async t => {
+    await reset();
+    const before = await request(branch + '/inventory');
+    for (const uid of [staffUid, managerUid, ownerUid, deviceUid]) {
+      const client = newClient(t, uid);
+      await assert.rejects(update(ref(client, branch + '/inventory/Drinks/tea'), { stock: 5 }), denied);
+      await assert.rejects(set(ref(client, branch + '/inventoryHistory/Tea/entry'), { quantity: 5 }), denied);
+      await assert.rejects(set(ref(client, branch + '/categories/Drinks/tea'), null), denied);
+    }
+    assert.deepEqual(await request(branch + '/inventory'), before);
+    const staffView = newClient(t, staffUid);
+    const ownerView = newClient(t, ownerUid);
+    await update(ref(staffView, branch + '/categories/Drinks/tea'), { available: false, manualUnavailable: true });
+    await update(ref(ownerView, branch + '/categories/Drinks/tea'), { available: true, manualUnavailable: false });
+    await assert.rejects(set(ref(ownerView, branch + '/menuLogs/new'), { action: 'Stock changed' }), denied);
   });
 
   await t.test('a manager can onboard and remove staff atomically in their branch', async t => {

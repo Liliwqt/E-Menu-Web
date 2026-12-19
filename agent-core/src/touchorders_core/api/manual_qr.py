@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from touchorders_core.api.branch_membership import active_branch_role, snapshot_value, valid_member_uid
 from touchorders_core.api.lifecycle import assert_open
 from touchorders_core.api.orders import validate_branch_id
 
@@ -55,7 +56,7 @@ class ManualQrService:
     def _validate_scope(uid, company, branch):
         # The Admin SDK builds a REST URL from the path. Reject query and escape
         # characters in addition to invalid Firebase key characters.
-        if not isinstance(uid, str) or not re.fullmatch(r'[^.#$\[\]/\\?%\s\x00-\x1f\x7f]{1,128}', uid):
+        if not valid_member_uid(uid):
             raise HTTPException(403, "Invalid user identifier")
         if not (isinstance(company, str) and company.startswith('company-') and len(company) <= 120
                 and isinstance(branch, str) and branch.startswith('branch-') and len(branch) <= 120):
@@ -67,10 +68,8 @@ class ManualQrService:
         return ref.get(shallow=True) if shallow else ref.get()
 
     @staticmethod
-    def _authorize(read, uid, company, path):
-        if read(f'{company}/companyProfile/ownerUids/{uid}') is True:
-            return
-        if read(f'{path}/users/{uid}/role') != 'manager':
+    def _authorize(read, uid, company, branch):
+        if active_branch_role(read, uid=uid, company=company, branch=branch) not in {"owner", "manager"}:
             raise HTTPException(403, "Only this business owner or branch manager can manage the manual QR")
 
     @staticmethod
@@ -80,7 +79,7 @@ class ManualQrService:
 
     def _check_write(self, read, uid, company, branch):
         path = f'{company}/branches/{branch}'
-        self._authorize(read, uid, company, path)
+        self._authorize(read, uid, company, branch)
         self._require_branch(read, path)
         if read('lifecycleMaintenance/enabled') is True:
             raise HTTPException(403, "Maintenance is in progress")
@@ -103,11 +102,11 @@ class ManualQrService:
         self._validate_scope(uid, company, branch)
         # Reads remain possible while subscription access is paused.
         path = f'{company}/branches/{branch}'
-        self._authorize(self._read, uid, company, path)
+        self._authorize(self._read, uid, company, branch)
         record = self._read(f'{path}/manualPaymentQr')
         self._require_branch(self._read, path)
         # Scoped reads are not one snapshot. Do not return an image on revoked access.
-        self._authorize(self._read, uid, company, path)
+        self._authorize(self._read, uid, company, branch)
         return self._public(record or {"enabled": False, "revision": None})
 
     def save(self, uid, company, branch, expected_revision, image_data=None, label=None):
@@ -127,10 +126,7 @@ class ManualQrService:
 
             def snapshot(path, *, shallow=False):
                 # Already in memory; recheck only against this transaction attempt.
-                value = root
-                for part in path.split('/'):
-                    value = value.get(part) if isinstance(value, dict) else None
-                return value
+                return snapshot_value(root, path)
 
             self._check_write(snapshot, uid, company, branch)
             current = root[company]['branches'][branch]

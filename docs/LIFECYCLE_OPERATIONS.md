@@ -108,11 +108,20 @@ immediately without a refund. Only owners can export/cancel/close/recover; sensi
 actions require Firebase authentication within five minutes.
 
 Exports contain allowlisted business data, JSON, CSV and a manifest; secrets, PINs,
-provider payloads and raw private payment identifiers are excluded. Exports over
-50 MB uncompressed are rejected; use branch exports. In Android's embedded portal,
-export opens the fixed subscription route in the external browser, where the owner
-signs in separately. No authentication tokens are transferred across applications.
-Older Android builds receive instructions to open the browser manually.
+provider payloads and raw private payment identifiers are excluded. Owners confirm
+sign-in in the portal (password or Google) before creating and downloading a ZIP.
+Export reads are limited to the selected business and branches. They are not a
+point-in-time backup. The service prepares at most one export per process at a time;
+after a busy response, retry shortly. Use branch exports if the business file
+exceeds 50 MB. In Android's embedded portal, export opens the fixed subscription
+route in the external browser, where the owner signs in separately. No auth tokens
+are transferred across apps. Older Android builds direct owners to the browser.
+
+**Rollout:** Publish the portal confirmation flow before rolling out the backend's
+five-minute export and download sign-in requirement. Older portal tabs may need a
+reload. Check password and Google confirmation and the embedded browser handoff
+in staging using a synthetic business. Existing unexpired archives still require
+current ownership, an intact branch scope, and a recent sign-in.
 
 Lifecycle transitions currently transact the RTDB root to preserve cross-path
 consistency. Transaction logs record bytes, callback attempts and duration without payloads.

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo } from 'react';
 import { useAnalyticsProcessor } from '../hooks/useAnalyticsProcessor';
+import { useOperationalAccess } from '../hooks/useOperationalAccess';
 import { useInventoryProcessor } from '../hooks/useInventoryProcessor';
 import { formatDateKey, formatWeekKey, formatMonthKey, onAnalyticsChange, onAnalyticsExclusionsChange, applyExclusions } from '../lib/analyticsApi';
 import { onMenuAndInventoryChange } from '../lib/inventoryApi';
@@ -8,6 +9,7 @@ import { detectPatterns } from '../lib/patternInsights';
 import { setBranchContext } from '../lib/firebase';
 import { useLiveResource } from '../hooks/useLiveResource';
 import { useAuth } from './AuthContext';
+import { CAP } from '../lib/permissions';
 import { recordBranchActivity } from '../lib/lifecycleApi';
 
 const BranchDataContext = createContext(null);
@@ -18,13 +20,11 @@ const EMPTY_LIST = [];
  * Single source of truth for a branch's live data.
  *
  * V1 opened duplicate Firebase listeners in the layout AND every page.
- * V2 subscribes once here and shares the streams app-wide, halving
- * Firestore/RTDB reads and re-renders. The same background processors
- * (analytics ledger + inventory consumption) run exactly as in V1, so the
- * database behavior is a drop-in match.
+ * Subscribe once per branch. Orders and inventory writes stay on the server;
+ * the portal listens for operational updates and derives display availability.
  */
 export function BranchDataProvider({ branchId, children }) {
-  const { workspace } = useAuth();
+  const { workspace, can } = useAuth();
   if (branchId && workspace?.companyId) setBranchContext(branchId, workspace.companyId);
   const analyticsResource = useLiveResource(onAnalyticsChange, branchId, null);
   const inventoryResource = useLiveResource(onMenuAndInventoryChange, branchId, EMPTY_OBJECT);
@@ -45,7 +45,8 @@ export function BranchDataProvider({ branchId, children }) {
   const logsLoaded = logsResource.status === 'ready';
 
   useAnalyticsProcessor(branchId, true);
-  useInventoryProcessor(branchId, true);
+  const operational = useOperationalAccess();
+  useInventoryProcessor(branchId, true, operational && can(CAP.MANAGE_ITEMS));
 
   const logsWithExclusions = useMemo(() => applyExclusions(logs, exclusions), [logs, exclusions]);
   const deletedLogsWithExclusions = useMemo(

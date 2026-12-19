@@ -24,8 +24,12 @@ export function setBranchContext(branchId, companyId) {
   if (branchId && companyId) branchCompanyIds.set(branchId, companyId);
 }
 
+export function branchCompanyId(branchId) {
+  return branchCompanyIds.get(branchId);
+}
+
 export function branchDataPath(branchId) {
-  const companyId = branchCompanyIds.get(branchId);
+  const companyId = branchCompanyId(branchId);
   return companyId ? `${companyId}/branches/${branchId}` : branchId;
 }
 

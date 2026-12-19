@@ -1,6 +1,6 @@
 import { auth, fetchWithAppCheck } from './firebase';
 import { isEmbeddedInApp } from './deviceBridge';
-import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
+import { EmailAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup } from 'firebase/auth';
 import { API_BASE } from './apiBase';
 async function request(path, body, binary = false) {
   const response = await fetchWithAppCheck(`${API_BASE}/api/lifecycle${path}`, body ? {
@@ -21,6 +21,19 @@ export const recordBranchActivity = (companyId, branchId, kind = 'visit') => req
 export const cancelSubscription = (companyId, branchId) => request('/cancel', { companyId, branchId, confirm: true });
 export const closeBusiness = (companyId, branchId = null) => request('/close', { companyId, branchId, confirm: true });
 export const recoverBusiness = (companyId, branchId = null) => request('/recover', { companyId, branchId, confirm: true });
+export async function reauthenticateBusinessExport(password, provider) {
+  if (provider !== 'google') return reauthenticateLifecycle(password);
+  const account = auth.currentUser;
+  if (!account) throw new Error('Sign in again to confirm this action.');
+  try {
+    await reauthenticateWithPopup(account, new GoogleAuthProvider());
+    if (auth.currentUser?.uid !== account.uid) throw new Error('Account changed');
+    await account.getIdToken(true);
+  } catch (error) {
+    if (error.code === 'auth/popup-blocked') throw new Error('Allow the Google sign-in window, then try again.');
+    throw new Error('Confirm with the same Google account you signed in with, then try again.');
+  }
+}
 export async function downloadBusinessExport(companyId, branchId = null, isCurrent = () => true) {
   if (isEmbeddedInApp()) {
     if (typeof window.AndroidKiosk.openRecordsInBrowser !== 'function') throw new Error('Open the portal in your browser to download records.');

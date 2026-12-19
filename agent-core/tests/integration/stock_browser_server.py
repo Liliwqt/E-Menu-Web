@@ -12,6 +12,7 @@ from google.auth.credentials import AnonymousCredentials
 from touchorders_core.api.app import create_app
 from touchorders_core.api.auth import FakeIdentityVerifier, VerifiedIdentity
 from touchorders_core.api.stock import FirebaseStockService
+from touchorders_core.api.catalog_inventory import FirebaseCatalogInventoryService
 from touchorders_core.settings import Settings
 
 
@@ -30,6 +31,7 @@ def main():
     app = create_app(
         Settings(environment="test", cors_allow_origins="http://127.0.0.1:5188"),
         identity_verifier=verifier, stock_service=FirebaseStockService(db),
+        catalog_inventory_service=FirebaseCatalogInventoryService(db),
     )
     uvicorn.run(app, host="127.0.0.1", port=8842, log_level="warning", access_log=False)
 

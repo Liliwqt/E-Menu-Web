@@ -32,12 +32,13 @@ def test_ai_claims_with_real_emulator_concurrency(monkeypatch):
     now = int(time.time() * 1000)
     db.reference(company).set(
         {
-            "companyProfile": {"ownerUids": {users[0]: True}},
-            "users": {uid: {"uid": uid} for uid in users},
+            # Two company owners and this branch's one assigned manager.
+            "companyProfile": {"ownerUids": {users[0]: True, users[2]: True}},
+            "users": {uid: {"uid": uid, "branchIds": {branch: True}} for uid in users},
             "branches": {
                 branch: {
-                    "branchProfile": {"timezone": "Asia/Manila"},
-                    "users": {uid: {"role": "manager"} for uid in users[1:]},
+                    "branchProfile": {"timezone": "Asia/Manila", "managerUid": users[1]},
+                    "users": {users[1]: {"role": "manager"}},
                 }
             },
         }

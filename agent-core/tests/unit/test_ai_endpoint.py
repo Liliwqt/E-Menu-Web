@@ -169,6 +169,31 @@ def test_staff_and_outsider_never_generate(role):
     assert not gateway.calls
 
 
+@pytest.mark.parametrize("transition", ["handover", "reassigned", "inactive-company", "inactive-branch"])
+def test_ai_rechecks_membership_before_serving_a_prior_response_or_generating(transition):
+    app, service, gateway = setup()
+    company = "company-test"
+    branch = f"{company}/branches/branch-test"
+    membership = f"{company}/users/manager"
+    submitted = body()
+    with TestClient(app) as client:
+        assert send(client, submitted, role="manager").status_code == 200
+        if transition == "handover":
+            service.db.reference(f"{branch}/branchProfile/managerUid").set("new-manager")
+        elif transition == "reassigned":
+            service.db.reference(f"{membership}/branchIds").set({"branch-new": True})
+        elif transition == "inactive-company":
+            service.db.reference(f"{membership}/isActive").set(False)
+        else:
+            service.db.reference(f"{branch}/users/manager/isActive").set(False)
+        paths = ("aiUsage", "aiRequests", "aiControls")
+        before = [copy.deepcopy(service.db.reference(path).get()) for path in paths]
+        assert send(client, submitted, role="manager").status_code == 403
+        assert send(client, role="manager").status_code == 403
+        assert [service.db.reference(path).get() for path in paths] == before
+    assert len(gateway.calls) == 1
+
+
 @pytest.mark.parametrize(
     "field",
     [

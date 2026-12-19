@@ -76,9 +76,13 @@ def fixture():
     return Db({
         "company-test": {
             "companyProfile": {"ownerUids": {"owner": True}},
-            "users": {"owner": {"uid": "owner"}, "manager": {"uid": "manager"}, "staff": {"uid": "staff"}},
+            "users": {
+                "owner": {"uid": "owner"},
+                "manager": {"uid": "manager", "branchIds": {"branch-test": True}},
+                "staff": {"uid": "staff", "branchIds": {"branch-test": True}},
+            },
             "branches": {"branch-test": {
-                "branchProfile": {"ownerUid": "owner", "timezone": "Asia/Manila"},
+                "branchProfile": {"ownerUid": "owner", "managerUid": "manager", "timezone": "Asia/Manila"},
                 "users": {"manager": {"role": "manager"}, "staff": {"role": "staff"}},
             }},
         },

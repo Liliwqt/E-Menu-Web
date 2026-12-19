@@ -1,9 +1,5 @@
-import { fetchWithAppCheck, dbUrl as baseDbUrl, branchDataPath, auth } from './firebase';
-import {
-  MENU_INVENTORY_OP,
-  inventoryCleanupPlan,
-  mergeRenamedInventory,
-} from './menuInventorySync.js';
+import { fetchWithAppCheck, dbUrl as baseDbUrl, branchDataPath } from './firebase';
+import { catalogInventoryOperation } from './catalogInventoryApi.js';
 
 // Builds a branch-scoped REST path for fetchWithAppCheck.
 function dbUrl(path, branchId) {
@@ -61,245 +57,27 @@ async function menuWrite(url, options = {}) {
   throw error;
 }
 
-/**
- * Validates a category name.
- * Throws error if invalid.
- */
-function validateCategoryName(name) {
-  if (!name || !name.trim()) throw new Error('Please enter a category name');
-  if (name.includes('/') || name.includes('.') || name.includes('#') || name.includes('$') || name.includes('[')) {
-    throw new Error('Category name cannot contain /, ., #, $, [, or ]');
-  }
+// A catalog mutation and its inventory effects are one authenticated operation.
+export function addCategory(branchId, categoryName) {
+  return catalogInventoryOperation(branchId, { action: 'create_category', categoryId: categoryName.trim() });
 }
 
-/**
- * Validates an item name.
- * Throws error if invalid.
- */
-function validateItemName(name) {
-  if (!name || !name.trim()) throw new Error('Please enter an item name');
+export function removeCategory(branchId, categoryName) {
+  return catalogInventoryOperation(branchId, { action: 'delete_category', categoryId: categoryName });
 }
 
-/**
- * Returns a list of all category names from the "categories" node.
- * Uses shallow=true to fetch only keys.
- */
-export async function getAllCategories(branchId) {
-  try {
-    const res = await fetchWithAppCheck(dbUrl('categories', branchId) + '?shallow=true');
-    const data = await res.json();
-    if (data && data.error) throw new Error(data.error);
-    if (!data) return [];
-    // keys in data are the category names
-    return Object.keys(data);
-  } catch (e) {
-    console.error('Error fetching categories:', e);
-    return [];
-  }
-}
-
-// Category names are keys in the shallow list, so existence is a simple lookup.
-async function categoryExists(category, branchId) {
-  const categories = await getAllCategories(branchId);
-  return categories.includes(category);
-}
-
-export async function addCategory(branchId, categoryName) {
-  const name = categoryName.trim();
-  validateCategoryName(name);
-
-  const exists = await categoryExists(name, branchId);
-  if (exists) throw new Error('This category already exists');
-
-  // We write a placeholder to ensure the key exists even with no items.
-  // Firebase deletes keys with no children, so we add a metadata child.
-  await menuWrite(dbUrl(`categories/${name}`, branchId), {
-    method: 'PUT',
-    body: JSON.stringify({ _createdAt: Date.now() }),
-    headers: { 'Content-Type': 'application/json' },
+export function renameCategory(branchId, oldName, newName) {
+  return catalogInventoryOperation(branchId, {
+    action: 'rename_category', categoryId: oldName, newCategoryId: newName.trim(),
   });
-  await addMenuLog(branchId, `Added category: ${name}`);
 }
 
-/**
- * Carries out a menu change's effect on the stock tree.
- *
- * `inventory/<category>/<item>` sits beside `categories/<category>/<item>` rather
- * than inside it, so nothing about a menu edit removes the matching stock by
- * itself. Which paths an operation touches is decided in menuInventorySync.js,
- * where it can be asserted without a database; this only performs it.
- *
- * Failures are reported, not thrown. The caller asked to change the menu, and it
- * has already happened by the time this runs, so failing the whole action would
- * report that nothing happened when something did. The leftover is visible on the
- * Inventory screen, so the caller passes the result on to the reader rather than
- * swallowing it.
- */
-async function applyInventoryCleanup(branchId, plan) {
-  let cleared = true;
-
-  const attempt = async (label, fn) => {
-    try {
-      await fn();
-    } catch (error) {
-      cleared = false;
-      console.error(`[menuApi] inventory ${label} failed:`, error);
-    }
-  };
-
-  if (plan.move) {
-    await attempt(`move ${plan.move.from} -> ${plan.move.to}`, async () => {
-      const fromRes = await fetchWithAppCheck(dbUrl(plan.move.from, branchId));
-      if (!fromRes.ok) throw new Error('Could not read source inventory.');
-      const moved = await fromRes.json();
-      const toRes = await fetchWithAppCheck(dbUrl(plan.move.to, branchId));
-      if (!toRes.ok) throw new Error('Could not read destination inventory.');
-      const existing = await toRes.json();
-
-      const merged = mergeRenamedInventory({
-        existing: existing && !existing.error ? existing : null,
-        moved: moved && !moved.error ? moved : null,
-      });
-      // Null means there was nothing to move, so the destination is left exactly
-      // as it is rather than being overwritten with an empty node.
-      if (!merged) return;
-
-      await menuWrite(dbUrl(plan.move.to, branchId), {
-        method: 'PUT',
-        body: JSON.stringify(merged),
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-  }
-
-  if (plan.move && !cleared) return false;
-
-  for (const path of plan.remove) {
-    await attempt(`clear ${path}`, () => (
-      menuWrite(dbUrl(path, branchId), { method: 'DELETE' })
-    ));
-  }
-
-  return cleared;
+export function addItemToFirebase(branchId, categoryId, itemId, item) {
+  return catalogInventoryOperation(branchId, { action: 'create_item', categoryId, itemId, ...item });
 }
 
-export async function removeCategory(branchId, categoryName) {
-  validateCategoryName(categoryName);
-  await menuWrite(dbUrl(`categories/${categoryName}`, branchId), { method: 'DELETE' });
-  // Takes the category's stock with it. Deleting the menu side alone leaves the
-  // inventory screen still offering the category, with nothing on the menu to
-  // explain where it came from.
-  const inventoryCleared = await applyInventoryCleanup(
-    branchId,
-    inventoryCleanupPlan({ op: MENU_INVENTORY_OP.CATEGORY_DELETE, category: categoryName })
-  );
-  await addMenuLog(branchId, `Removed category: ${categoryName}`);
-  return { inventoryCleared };
-}
-
-export async function renameCategory(branchId, oldName, newName) {
-  const trimmedNew = newName.trim();
-  if (!trimmedNew || trimmedNew === oldName) return;
-  validateCategoryName(trimmedNew);
-
-  const exists = await categoryExists(trimmedNew, branchId);
-  if (exists) throw new Error('This category name already exists');
-
-  // 1. Fetch old data
-  const res = await fetchWithAppCheck(dbUrl(`categories/${oldName}`, branchId));
-  const data = await res.json();
-  const payload = data || { _createdAt: Date.now() };
-
-  // 2. Write to new key
-  await menuWrite(dbUrl(`categories/${trimmedNew}`, branchId), {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-    headers: { 'Content-Type': 'application/json' },
-  });
-
-  // 3. Delete old key
-  await menuWrite(dbUrl(`categories/${oldName}`, branchId), { method: 'DELETE' });
-
-  // 4. Take the stock with it. Stock is keyed by category name, so leaving it
-  // under the old name disconnects it: the renamed category is handed fresh
-  // default rows by the inventory sync, while the real counts sit under a heading
-  // that no longer exists on the menu.
-  const inventoryCleared = await applyInventoryCleanup(
-    branchId,
-    inventoryCleanupPlan({
-      op: MENU_INVENTORY_OP.CATEGORY_RENAME,
-      category: oldName,
-      newCategory: trimmedNew,
-    })
-  );
-
-  await addMenuLog(branchId, `Renamed category: ${oldName} → ${trimmedNew}`);
-  return { inventoryCleared };
-}
-
-export async function addItemToFirebase(branchId, category, itemId, item) {
-  const menuItem = {
-    ...item,
-    available: item.available !== false,
-  };
-
-  await menuWrite(dbUrl(`categories/${category}/${itemId}`, branchId), {
-    method: 'PUT',
-    body: JSON.stringify(menuItem),
-    headers: { 'Content-Type': 'application/json' },
-  });
-
-  const inventoryRes = await fetchWithAppCheck(dbUrl(`inventory/${category}/${itemId}`, branchId));
-  const existingInventory = await inventoryRes.json();
-  
-  if (!existingInventory || existingInventory.error || !existingInventory.sizes) {
-    const defaultSizes = {};
-    const menuSizes = menuItem.sizes ? Object.keys(menuItem.sizes) : ['Medium'];
-    
-    menuSizes.forEach(sizeName => {
-      defaultSizes[sizeName] = {
-        productName: menuItem.name || itemId,
-        stock: 1,
-        currentStock: 1,
-        lastUpdated: new Date().toISOString(),
-        lastModifiedBy: 'menu-add',
-      };
-    });
-    
-    await menuWrite(dbUrl(`inventory/${category}/${itemId}/sizes`, branchId), {
-      method: 'PUT',
-      body: JSON.stringify(defaultSizes),
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  await addMenuLog(branchId, `Added item: ${menuItem.name || itemId} to ${category}`);
-}
-
-export async function deleteItem(branchId, category, itemKey) {
-  await menuWrite(dbUrl(`categories/${category}/${itemKey}`, branchId), { method: 'DELETE' });
-
-  // The stock row goes with the item it describes. It is keyed separately, so
-  // nothing here happens by itself — see applyInventoryCleanup().
-  const inventoryCleared = await applyInventoryCleanup(
-    branchId,
-    inventoryCleanupPlan({
-      op: MENU_INVENTORY_OP.ITEM_DELETE,
-      category,
-      itemKey,
-    })
-  );
-
-  // If we deleted the last item, the category might disappear if we don't ensure it exists.
-  // The simplest way to keep category alive is to ensure `_createdAt` is there.
-  // Let's just touch `_createdAt` to be safe.
-  await menuWrite(dbUrl(`categories/${category}/_createdAt`, branchId), {
-    method: 'PUT',
-    body: JSON.stringify(Date.now()),
-    headers: { 'Content-Type': 'application/json' },
-  });
-  await addMenuLog(branchId, `Deleted item: ${itemKey} from ${category}`);
-  return { inventoryCleared };
+export function deleteItem(branchId, categoryId, itemId) {
+  return catalogInventoryOperation(branchId, { action: 'delete_item', categoryId, itemId });
 }
 
 // Patch only availability so staff cannot overwrite pricing or menu content.
@@ -311,77 +89,44 @@ export async function setItemAvailability(branchId, category, itemKey, available
   });
 }
 
-export async function updateItem(branchId, category, itemKey, item) {
-  if (item.name) validateItemName(item.name);
-  await menuWrite(dbUrl(`categories/${category}/${itemKey}`, branchId), {
-    method: 'PUT',
-    body: JSON.stringify(item),
-    headers: { 'Content-Type': 'application/json' },
-  });
-  await addMenuLog(branchId, `Updated item: ${item.name || itemKey} in ${category}`);
+export function updateItem(branchId, categoryId, itemId, item) {
+  return catalogInventoryOperation(branchId, { action: 'edit_item', categoryId, itemId, ...item });
 }
 
-/** Set item's isBestSeller boolean (true/false) in the database; no separate Best Sellers category. */
-export async function setBestSeller(branchId, category, itemKey, value) {
-  const res = await fetchWithAppCheck(dbUrl(`categories/${category}/${itemKey}`, branchId));
-  const item = await res.json();
-  if (!item) throw new Error('Item not found');
-  item.isBestSeller = value === true;
-  await menuWrite(dbUrl(`categories/${category}/${itemKey}`, branchId), {
-    method: 'PUT',
-    body: JSON.stringify(item),
-    headers: { 'Content-Type': 'application/json' },
-  });
-  const action = value ? `Set ${item.name || itemKey} as best seller in ${category}` : `Removed best seller: ${item.name || itemKey} in ${category}`;
-  await addMenuLog(branchId, action);
+export function setBestSeller(branchId, categoryId, itemId, enabled) {
+  return catalogInventoryOperation(branchId, { action: 'best_seller', categoryId, itemId, enabled });
 }
 
 export function compressImage(dataUrl) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onerror = () => resolve(dataUrl);
+    img.onerror = () => reject(new Error('This image could not be opened.'));
     img.onload = () => {
       try {
         const canvas = document.createElement('canvas');
-        let w = img.width;
-        let h = img.height;
-        // Improved resolution: 1000px instead of 400px
-        const max = 1000;
-        if (w > h && w > max) {
-          h = (h * max) / w;
-          w = max;
-        } else if (h > max) {
-          w = (w * max) / h;
-          h = max;
-        }
-        canvas.width = w;
-        canvas.height = h;
         const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        // Improved quality: 0.8 instead of 0.5
-        resolve(canvas.toDataURL('image/jpeg', 0.8));
-      } catch (e) {
-        resolve(dataUrl);
+        for (const max of [1000, 800, 600]) {
+          const scale = Math.min(1, max / Math.max(img.width, img.height));
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          for (const quality of [0.8, 0.65, 0.5]) {
+            const compressed = canvas.toDataURL('image/jpeg', quality);
+            if (compressed.startsWith('data:image/jpeg;base64,') && compressed.length <= 400000) {
+              resolve(compressed);
+              return;
+            }
+          }
+        }
+        reject(new Error('That photo is too large. Try a smaller image.'));
+      } catch {
+        reject(new Error('This image could not be opened.'));
       }
     };
     img.src = dataUrl;
   });
 }
 
-export async function updateImageInFirebase(branchId, category, itemKey, imageData) {
-  if (!imageData?.startsWith('data:')) throw new Error('Invalid image format');
-  if (imageData.length > 5000000) throw new Error('Image too large after compression');
-  const res = await fetchWithAppCheck(dbUrl(`categories/${category}/${itemKey}`, branchId));
-  const item = await res.json();
-  if (!item) throw new Error('Item not found');
-  item.imageUrl = imageData;
-  await menuWrite(dbUrl(`categories/${category}/${itemKey}`, branchId), {
-    method: 'PUT',
-    body: JSON.stringify(item),
-    headers: { 'Content-Type': 'application/json' },
-  });
-  await addMenuLog(branchId, `Updated image for ${item.name || itemKey} in ${category}`);
-}
 // User Nickname Management
 export async function loadUserNickname(uid) {
   if (!uid) return '';
@@ -526,29 +271,6 @@ export async function clearDeletedLogs(branchId) {
 }
 
 // ===== Menu Audit Logs =====
-
-// Write a menu change audit log entry
-export async function addMenuLog(branchId, action) {
-  const email = auth.currentUser?.email || 'unknown';
-  const entry = { email, action, timestamp: Date.now() };
-  try {
-    const res = await fetchWithAppCheck(dbUrl('menuLogs', branchId), {
-      method: 'POST',
-      body: JSON.stringify(entry),
-      headers: { 'Content-Type': 'application/json' },
-    });
-    if (!res.ok) {
-      // An audit line, not the change itself. The menu edit this records has already
-      // been written, so a refused log must not be reported as that edit failing —
-      // but it must not disappear quietly either, which is what ignoring the status
-      // did. Staff cannot write menuLogs, so a refusal here is a missing trail, and
-      // the console is the only place that can say so without blaming the edit.
-      console.error(`Menu log refused (HTTP ${res.status}): "${action}" was not recorded in menuLogs.`);
-    }
-  } catch (e) {
-    console.error('Error writing menu log:', e);
-  }
-}
 
 // Real-time listener for menu audit logs. Returns unsubscribe function.
 export function onMenuLogsChange(branchId, callback, onError) {

@@ -27,7 +27,11 @@ def fixture(now):
         },
         "kioskEnrollments": {KIOSK: {"companyId": COMPANY, "branchId": BRANCH, "isActive": True}},
         COMPANY: {
-            "users": {STAFF: {"uid": STAFF}, "owner": {"uid": "owner"}, "manager": {"uid": "manager"}},
+            "users": {
+                STAFF: {"uid": STAFF, "branchIds": {BRANCH: True}},
+                "owner": {"uid": "owner"},
+                "manager": {"uid": "manager", "branchIds": {BRANCH: True}},
+            },
             "companyProfile": {"ownerUids": {"owner": True}},
             "branches": {BRANCH: {
                 "branchProfile": {"ownerUid": "owner", "managerUid": "manager"},
@@ -181,13 +185,22 @@ def test_stock_requires_canonical_owner_or_current_branch_assignment(system, rol
     assert db.data == before
 
 
-@pytest.mark.parametrize("state", ["revoked", "unassigned", "expired", "closing", "company-closing", "maintenance", "deleted"])
+@pytest.mark.parametrize("state", [
+    "revoked", "unassigned", "reassigned", "inactive-company", "inactive-branch",
+    "expired", "closing", "company-closing", "maintenance", "deleted",
+])
 def test_unavailable_membership_or_branch_is_read_only(system, state):
     db, service, now = system
     if state == "revoked":
         del branch(db)["users"][STAFF]
     elif state == "unassigned":
         del db.data[COMPANY]["users"][STAFF]
+    elif state == "reassigned":
+        db.data[COMPANY]["users"][STAFF]["branchIds"] = {"branch-new": True}
+    elif state == "inactive-company":
+        db.data[COMPANY]["users"][STAFF]["isActive"] = False
+    elif state == "inactive-branch":
+        branch(db)["users"][STAFF]["isActive"] = False
     elif state == "expired":
         db.data["billingEntitlements"][COMPANY][BRANCH]["periodEndAt"] = now
     elif state == "closing":

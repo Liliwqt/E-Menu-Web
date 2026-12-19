@@ -19,12 +19,9 @@ import { fileURLToPath } from 'node:url';
  * menuInventoryWiring.test.js): they catch the call going missing, not the
  * call being wrong.
  *
- * deleteLogToBin and addMenuLog are not exempt from this either, they just need
- * different answers. Moving an order to the bin is two writes: the copy into
- * `deletedLogs` can be refused and must be reported, while the delete from the
- * append-only `logs` ledger is refused *by design* and must not be. An audit log
- * is the opposite case again — a refusal must not fail the edit it records, so it
- * is reported to the console instead of thrown.
+ * Moving an order to the bin is two writes. A refused copy to
+ * deletedLogs must be reported, while the append-only ledger deliberately
+ * refuses the subsequent delete.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,12 +80,4 @@ test('a refused move to the bin is reported, not shown as a successful one', () 
   // a working move as a failed one.
   assert.match(body, /await fetchWithAppCheck\(dbUrl\(`logs\//,
     'the deliberate ledger denial must stay deliberate');
-});
-
-test('a refused audit log is reported without failing the edit it records', () => {
-  const body = functionBody('addMenuLog');
-  assert.match(body, /if\s*\(\s*!res\.ok\s*\)/,
-    'the audit write must read its response');
-  assert.doesNotMatch(body, /throw |refusedChangeError/,
-    'an audit write must never fail the change it records');
 });
