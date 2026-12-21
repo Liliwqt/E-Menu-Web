@@ -119,8 +119,7 @@ export default function DevicesPage() {
         <div>
           <h1 className="ks__title">Devices</h1>
           <p className="ks__subtitle">
-            Manage the Android tablets registered to this branch. Devices submit orders and decrement
-            stock atomically; this view lets you monitor their status and revoke access.
+            Monitor the devices registered to this branch and manage their access.
           </p>
         </div>
       </header>
@@ -176,8 +175,8 @@ export default function DevicesPage() {
             <Monitor size={28} />
             <h2>No devices registered yet</h2>
             <p>
-              Open the E-Menu Android app on a tablet, sign in with the same Google account used
-              here, and complete the setup flow. The device will appear here automatically.
+              Open E-Menu on the device and follow the setup instructions. If the app shows
+              a Device ID, use Register device to enter it here.
             </p>
           </div>
         ) : (
@@ -191,7 +190,7 @@ export default function DevicesPage() {
                   <div>
                     <h3 className="ks__itemName">{device.name || 'Unnamed device'}</h3>
                     <p className="ks__itemMeta">
-                      <span>UID: <code>{device.uid}</code></span>
+                      <span>Device ID: <code>{device.uid}</code></span>
                       <span>·</span>
                       <span>Registered: {formatRelativeTime(device.registeredAt)}</span>
                       <span>·</span>
@@ -242,11 +241,11 @@ export default function DevicesPage() {
             <button type="button" className="ks__dialogClose" onClick={() => setShowRegister(false)} aria-label="Close">
               <X size={18} />
             </button>
-            <h2 id="register-device-title">Register Android device</h2>
-            <p>Enter the anonymous UID shown on the device registration screen.</p>
+            <h2 id="register-device-title">Register device</h2>
+            <p>Enter the Device ID (anonymous UID) shown in E-Menu on the device.</p>
             <form onSubmit={handleRegister}>
               <label>Device name<input value={deviceName} onChange={(event) => setDeviceName(event.target.value)} required maxLength={60} placeholder="Nivel Hills Device 1" /></label>
-              <label>Anonymous device UID<input value={deviceUid} onChange={(event) => setDeviceUid(event.target.value)} required maxLength={128} placeholder="Paste the UID from the tablet" /></label>
+              <label>Device ID<input value={deviceUid} onChange={(event) => setDeviceUid(event.target.value)} required maxLength={128} placeholder="Paste the Device ID" /></label>
               <button type="submit" className="ks__btn ks__btn--primary" disabled={workingUid === deviceUid}>Register this device</button>
             </form>
           </div>
@@ -258,7 +257,7 @@ export default function DevicesPage() {
         tone="danger"
         title="Deregister this device?"
         message={
-          'The tablet stops taking orders immediately and will not enrol itself again until this device is enabled. '
+          'The device stops taking orders immediately and will not enrol itself again until this device is enabled. '
           + `${confirmDeregister?.name ? `"${confirmDeregister.name}" ` : 'This device '}`
           + 'stays in this list as Disabled, and Enable lets it back in.'
         }

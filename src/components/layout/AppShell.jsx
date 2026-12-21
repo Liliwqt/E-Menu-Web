@@ -22,6 +22,7 @@ import AINotificationPanel from '../ai/AINotificationPanel';
 import HelpCenter from '../help/HelpCenter';
 import Modal from '../ui/Modal';
 import ContentSkeleton from '../ui/ContentSkeleton';
+import AppDownload from '../ui/AppDownload';
 import BranchSwitcher from './BranchSwitcher';
 import LifecycleBanner from '../ui/LifecycleBanner';
 
@@ -233,6 +234,7 @@ export default function AppShell({ children, title }) {
 
           </div>
           <div className="shell__topActions">
+            <AppDownload />
             <button className="btn btn--ghost btn--icon" onClick={() => setHelpOpen(true)} aria-label="Help Center" title="Help Center">
               <HelpCircle size={18} />
             </button>
@@ -279,6 +281,7 @@ export default function AppShell({ children, title }) {
         <header className="shell__mobileHeader">
           <h1 className="shell__mobileTitle">{pageTitle}</h1>
           <div className="shell__mobileActions">
+            <AppDownload />
             <button className="btn btn--ghost btn--icon" onClick={toggleTheme} aria-label="Toggle theme">
               {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
             </button>

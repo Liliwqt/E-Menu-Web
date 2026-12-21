@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Chrome } from 'lucide-react';
 import Modal from '../components/ui/Modal';
+import AppDownload from '../components/ui/AppDownload';
 import { useAuth } from '../context/AuthContext';
 import { getUserBranch } from '../config/authConfig';
 import { isEmbeddedInApp } from '../lib/deviceBridge';
@@ -279,6 +280,7 @@ export default function LoginPage() {
         )}
 
         <div className="lg__footer">
+          {!isForgotPassword && <AppDownload showDetails />}
           <button
             type="button"
             ref={helpTriggerRef}

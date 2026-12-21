@@ -279,6 +279,24 @@
 }
 
 .shell__topActions { display: flex; align-items: center; gap: var(--sp-2); }
+.shell .app-download { display: flex; flex: none; }
+.shell .app-download .btn { color: var(--primary); }
+
+/* Account for the sidebar and for larger text, not just the viewport. */
+.shell__topbar, .shell__mobileHeader { container-type: inline-size; }
+@container (width < 47rem) {
+  .shell__topActions .app-download .btn { width: 48px; padding: 0; }
+  .shell__topActions .app-download span { display: none; }
+  .shell__topActions { flex-wrap: wrap; justify-content: flex-end; }
+}
+@container (width < 21.5rem) {
+  .shell__mobileActions .app-download .btn { width: 48px; padding: 0; }
+  .shell__mobileActions .app-download span { display: none; }
+}
+@container (width < 25rem) {
+  .shell__mobileActions .app-download a:not(:only-child) { width: 48px; padding: 0; }
+  .shell__mobileActions .app-download a:not(:only-child) span { display: none; }
+}
 
 .shell__content {
   padding: var(--sp-6) var(--sp-7) 110px;

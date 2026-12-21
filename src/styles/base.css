@@ -426,6 +426,8 @@ img { max-width: 100%; display: block; }
   padding: var(--sp-6);
 }
 .modal-panel--lg { max-width: 760px; }
+.app-download__choices { display: grid; gap: var(--sp-2); }
+.modal-panel:has(.app-download__choices) .btn--icon { flex-shrink: 0; }
 
 /* Body copy inside a confirmation. Same tone as the message it replaces in the
    native dialog, but as a paragraph in the page rather than a browser popup. */

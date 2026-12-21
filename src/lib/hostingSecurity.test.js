@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apkUrl, apkSha256 } from './androidRelease.js';
 
 const { hosting } = JSON.parse(readFileSync(new URL('../../firebase.json', import.meta.url)));
 const headers = source => Object.fromEntries(hosting.headers.find(rule => rule.source === source)
   .headers.map(({ key, value }) => [key.toLowerCase(), value]));
+
+test('Hosting verifies a pinned GitHub Android release before deploying', () => {
+  assert.match(apkUrl, /^https:\/\/github\.com\/Liliwqt\/E-Menu\/releases\/download\/v[\d.]+\/E-Menu-[\d.]+\.apk$/);
+  assert.match(apkSha256, /^[a-f0-9]{64}$/);
+  assert.ok(hosting.predeploy.includes('node scripts/check-app-download.mjs'));
+});
 
 test('Hosting blocks framing, base changes, plugins and unnecessary browser permissions', () => {
   const all = headers('**');

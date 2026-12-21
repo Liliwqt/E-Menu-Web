@@ -56,7 +56,8 @@
       }
     ],
     "predeploy": [
-      "npm run check:public-release"
+      "npm run check:public-release",
+      "node scripts/check-app-download.mjs"
     ]
   }
 }
