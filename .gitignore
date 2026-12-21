@@ -1,5 +1,10 @@
 node_modules
 dist
+# Keep local installers out of the source repository.
+*.apk
+*.msi
+*.deb
+*.exe
 .firebase
 *.log
 .DS_Store
