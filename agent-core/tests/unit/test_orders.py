@@ -110,6 +110,30 @@ def test_order_and_stock_commit_once_for_a_duplicate_id():
     assert len(branch(db)["logs"]) == 1
 
 
+@pytest.mark.parametrize("platform", ["android", "ios", "windows", "linux"])
+def test_counter_order_keeps_registered_platform_on_retry(platform):
+    db = MemoryDatabase()
+    service = FirebaseOrderService(db)
+    body = request()
+    branch(db)["kiosks"][UID]["devicePlatform"] = platform
+    first = service.submit(uid=UID, body=body)
+    branch(db)["kiosks"][UID]["devicePlatform"] = "linux" if platform != "linux" else "windows"
+    assert service.submit(uid=UID, body=body) == {**first, "duplicate": True}
+    order = branch(db)["logs"][str(body.orderId)]
+    assert order["devicePlatform"] == platform
+    assert order["orderSource"] == "android_kiosk"
+    assert stock(db) == 1
+
+
+@pytest.mark.parametrize("platform", [None, "unknown", {"name": "linux"}])
+def test_counter_order_does_not_guess_a_missing_or_invalid_platform(platform):
+    db = MemoryDatabase()
+    if platform is not None:
+        branch(db)["kiosks"][UID]["devicePlatform"] = platform
+    result = FirebaseOrderService(db).submit(uid=UID, body=request())
+    assert "devicePlatform" not in branch(db)["logs"][result["orderId"]]
+
+
 @pytest.mark.parametrize("change", [
     {"expectedTotal": 111},
     {"items": [{"categoryId": "Drinks", "itemId": "coffee", "size": "Medium",

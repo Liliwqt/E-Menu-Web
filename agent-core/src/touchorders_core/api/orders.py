@@ -258,6 +258,10 @@ class FirebaseOrderService:
                 "timestamp": int(time.time() * 1000), "inventoryProcessed": True,
                 "inventoryProcessedAt": int(time.time() * 1000), "orderSource": "android_kiosk",
             }
+            # Keep the protected ledger source; only snapshot branch registration metadata.
+            platform = kiosk.get("devicePlatform")
+            if body.paymentMethod == "COUNTER" and platform in ("android", "ios", "windows", "linux"):
+                order["devicePlatform"] = platform
             if body.paymentMethod == "MANUAL_QR":
                 order.update(manualQrRevision=str(body.manualQrRevision), manualQrLabel=manual.get("label", ""))
             next_branch.setdefault("logs", {})[str(body.orderId)] = order
