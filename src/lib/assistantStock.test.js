@@ -99,12 +99,12 @@ test('no inventory transport on missing permission, missing data or a model-gene
   const { send } = chat();
   assert.match((await send(delivery, null, { enabled: false })).text, /Use Inventory/);
   assert.match((await send(delivery, null, { inventoryLoaded: false })).text, /loaded/);
-  assert.match((await send('yes', null, { hint: { operation: 'confirm' } })).text, /menu item/);
+  assert.match((await send('yes', null, { hint: { operation: 'confirm' } })).text, /finish the current request/);
   for (const text of ['delete the menu', 'Add a new item', 'Change Coffee Beans price to 22',
     'Mark Coffee Beans sold out', 'Make Coffee Beans unavailable', 'Add Coffee Beans to the menu']) {
     assert.match((await send(text)).text, /can’t make that change/, text);
   }
-  assert.match((await send('What can you do?')).text, /stock/);
+  assert.equal(await send('What can you do?'), null);
   assert.equal(await send('How are sales?'), null);
   assert.equal(await send('yes'), null); // normal follow-up to an analysis question
 });

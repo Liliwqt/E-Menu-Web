@@ -25,12 +25,13 @@ function failure(status) {
 
 // A model hint can only go through the ordinary resolver and preview path.
 // The only transition into confirm is a separate, explicit reply to a visible preview.
-export async function assistantStock({ text, state = {}, branchLabel, inventory, inventoryLoaded, enabled, post, hint = null, retry = false }) {
+export async function assistantStock({ text, state = {}, branchLabel, inventory, inventoryLoaded, enabled, post, hint, proposal, retry = false }) {
   const { preview, context, uncertain } = state;
+  if (hint || (proposal && (preview || uncertain))) return result('Please finish the current request first.', state);
   if ((!enabled && (preview || context)) || (preview && context?.branchLabel !== branchLabel)) {
     return result(`${failure(403)}${uncertain ? ' Check the original stock history before trying again.' : ''}`);
   }
-  if (!hint && (uncertain || yes.test(text))) {
+  if (!proposal && (uncertain || yes.test(text))) {
     if (!preview) {
       if (!context && !/^confirm/i.test(text)) return null;
       return result('There’s no stock change waiting for confirmation. What would you like to do?', state);
@@ -57,30 +58,20 @@ export async function assistantStock({ text, state = {}, branchLabel, inventory,
       return result('I closed that preview here but couldn’t verify cancellation. I didn’t send a stock update.');
     }
   }
-  if (!hint && no.test(text)) {
+  if (!proposal && no.test(text)) {
     if (!preview && !context && /^no[.!]*$/i.test(text)) return null;
     return result('Okay, I won’t change anything.');
   }
-  if (!hint && /^(?:help|what can you do(?: for me)?|how can you help(?: me)?)[!?.]*$/i.test(text)) {
-    return result(enabled
-      ? `At ${branchLabel}, I can check orders, explain sales, update stock, add products and change prices or availability. Try “Create a product” or “Show the latest order”. For a few changes, separate them with “then”. I’ll ask before each save.`
-      : 'I can help you understand sales and product performance. What would you like to know?');
-  }
-  if (!hint && /^(?:hi|hey|hello|kumusta|good (?:morning|afternoon|evening))[!.?]*$/i.test(text)) {
-    return result(`Hi! What would you like to check at ${branchLabel}?`);
-  }
-  if (!hint && /^(?:thanks|thank you|salamat)(?: po)?[!.]*$/i.test(text)) return result('You’re welcome!');
   const command = text.replace(/^(?:(?:can|could|would) you )?(?:please )?/i, '');
-  if (!hint && (/^(?:delete|rename|publish|refund|cancel|create)\s/i.test(command) ||
+  if (!proposal && (/^(?:delete|rename|publish|refund|cancel|create)\s/i.test(command) ||
       /^(?:change|set|update|mark|make)\b.*\b(?:price|name|menu|order|sold out|unavailable|available)\b/i.test(command) ||
       /^(?:add|remove) (?:a |an )?(?:new )?(?:product|item|menu item|order|branch)\b/i.test(command) ||
       /^(?:add|remove)\b.*\b(?:to|from) (?:the )?menu\b/i.test(command))) {
     return result(enabled ? 'I can’t make that change as written. Try one stock or menu change at a time, or say “help”.'
       : 'I can explain how to do that, but I can’t make changes here.');
   }
-  const turn = stockConversation({ text, inventory: enabled ? inventory : {}, context, branchLabel, hint });
+  const turn = proposal ?? stockConversation({ text, inventory: enabled ? inventory : {}, context, branchLabel });
   if (!turn) {
-    if (hint) return result('Which menu item and size did you mean? Please include the stock action too.');
     if (preview) return result('I’ve set that change aside. What would you like to do instead?');
     return null;
   }

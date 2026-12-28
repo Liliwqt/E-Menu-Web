@@ -1,6 +1,6 @@
 """Authenticated analysis BFF. Provider instructions and context are server-owned."""
 from __future__ import annotations
-import hashlib, json, time, threading
+import hashlib, json, re, time, threading
 from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Literal
@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from touchorders_core.api.auth import IdentityError, IdentityVerifier, VerifiedIdentity
 from touchorders_core.api.ai_context import build_context
-from touchorders_core.api.ai_schemas import EXAMPLES, OUTPUTS, TOKENS, system_prompt, validate_analysis
+from touchorders_core.api.ai_schemas import EXAMPLES, INTENT_KEYS, OUTPUTS, TOKENS, system_prompt, validate_analysis
 from touchorders_core.domain.enums import AgentName
 from touchorders_core.llm.budget import BudgetExceeded, LLMUnavailable
 from touchorders_core.llm.gateway import (
@@ -186,7 +186,8 @@ def _run_analysis(body, request, response, identity, gateway, entitlements):
                                  fingerprint=fingerprint, count_attempt=False)
     provider_started=False
     try:
-        context=build_context(entitlements.db,grant,body.mode,now_ms=entitlements.clock(),memory=entitlements.context(grant))
+        memory = () if body.mode == 'opschat' else entitlements.context(grant)
+        context=build_context(entitlements.db,grant,body.mode,now_ms=entitlements.clock(),memory=memory)
         payload=json.dumps(dict(context=context,question=question,conversation=turns),ensure_ascii=False)
         if len(payload)>32000: raise ValueError('context_size')
         # Recheck immediately before provider transmission (context reads can take time).
@@ -198,15 +199,18 @@ def _run_analysis(body, request, response, identity, gateway, entitlements):
             model='gpt-6-luna', max_output_tokens=TOKENS[body.mode], temperature=.35,
             output_schema=OUTPUTS[body.mode])
         content=validate_analysis(body.mode,content)
-        if content.get('stockIntent') is not None:
-            # Discard generated prose (including any claims about execution).
-            # Only the inventory service can provide counts or a receipt.
-            allowed = grant.plan == 'premium'
+        if body.mode == 'opschat' and any(content[key] is not None for key in INTENT_KEYS):
+            # Hints are not receipts. Only a separate authorized service or the
+            # current Orders feed may provide a preview, result or confirmation.
+            if grant.plan != 'premium':
+                content.update(dict.fromkeys(INTENT_KEYS))
+            elif (order := content['orderIntent']) and order['target'] == 'number':
+                # Neither model prose nor branch labels may supply a display number.
+                requested = [question] + [t['text'] for t in turns if t['role'] == 'user']
+                if not any(order['number'].lower() in re.findall(r'[a-z0-9-]+', text.lower()) for text in requested):
+                    raise ValueError('unexpected_order_number')
             content.update(
-                stockIntent=content['stockIntent'] if allowed else None,
-                answer=('Check this item in Inventory. No changes made.' if allowed else
-                        'This chat can help with revenue and product analysis. Use Inventory for stock changes.'),
-                keyPoints=[], recommendation='', confidenceScore=0,
+                answer='No changes made.', keyPoints=[], recommendation='', confidenceScore=0,
                 simulation={key: None for key in content['simulation']},
             )
         entitlements.finish(grant,body.requestId,identity.uid)

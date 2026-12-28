@@ -74,7 +74,7 @@ export default function AppShell({ children, title }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { branchId: branchRef } = useParams();
-  const { workspace, can } = useAuth();
+  const { user, workspace, can } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { branchId, aiAnalyticsData, hasOrders } = useBranchData();
   const { setBranchData } = useLiveAnalyst();
@@ -372,6 +372,7 @@ export default function AppShell({ children, title }) {
       {aiEnabled && aiOpen !== null && (
         <Suspense fallback={null}>
           <AIAnalystDrawer
+            key={JSON.stringify([user?.uid, workspace?.companyId, branchId, billing?.plan])}
             open={aiOpen}
             initialAction={aiAction}
             onClose={() => { setAiOpen(false); setAiAction(null); }}

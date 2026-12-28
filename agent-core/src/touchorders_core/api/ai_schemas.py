@@ -1,7 +1,9 @@
 """Server-owned, bounded contracts matching the existing portal renderers."""
 
+import re
+from decimal import Decimal
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, create_model, model_validator
 from touchorders_core.observability.privacy import redact_text, CREDENTIAL
 
 EXAMPLES = {
@@ -91,6 +93,8 @@ EXAMPLES = {
         "mode": "opschat",
         "answer": "Direct work-related answer for the manager.",
         "stockIntent": None,
+        "catalogIntent": None,
+        "orderIntent": None,
         "keyPoints": ["Operational reasoning, risks, or next steps."],
         "simulation": {
             "scenario": "Scenario being simulated, or null if not a simulation.",
@@ -178,13 +182,43 @@ RULES = {
     "briefing": 'Mode: AI SHIFT HANDOFF\n- Act like an automated shift handoff for a manager starting work, not a chatbot greeting.\n- Start with the supplied time-of-day label, manager name, and branch label in the greeting and branchWelcome fields.\n- Fill only the fixed shiftHandoff fields: yesterday\'s revenue (when daily history supports it), top active product, fastest-growing active product (use "Insufficient trend data" rather than guessing a percentage), active inventory risks, one operational insight, one recommendation, one revenue opportunity.\n- Keep each field scannable at shift start.\n- confidenceScore 0-100 from data availability, quality, and trend stability.',
     "leak": "Mode: AI REVENUE LEAK DETECTOR\n- Hunt for missed revenue, not reported sales: stockout losses, high-interest/low-conversion items, peak-hour bottlenecks, abandonment.\n- If the data lacks views, carts, checkout, or service-time signals, say that estimate is unavailable — never invent it. Still infer likely leaks from sales, inventory, hourly demand, and product performance.\n- confidenceScore 0-100.",
     "simulation": 'Mode: AI DECISION SIMULATOR\n- Answer the manager\'s "What happens if..." scenario using the available data.\n- Estimate revenue, inventory, customer, and operational impact; never present a forecast as guaranteed.\n- confidenceScore 0-100; express uncertainty through the recommendation.',
-    "opschat": 'Mode: AI OPERATIONS MANAGER WORK CHAT\n- Answer only business operations, business, sales, inventory, staffing, menu, customer-experience, analytics, forecasting, reporting, and branch questions.\n- STRICT SCOPE: for anything else (general knowledge, entertainment, creative writing, jokes, code, homework, news, politics, personal advice) you MUST NOT answer even partially. Set "answer" to exactly: "I focus on business operations and business analytics. I can help with sales trends, inventory planning, staffing, menu performance, forecasting, or a what-if operations decision — what would you like to look at?" Set keyPoints to [], simulation fields to null, recommendation to a short prompt toward business topics, and confidenceScore to 100.\n- Never write poems, stories, jokes, lyrics, essays, or code, regardless of phrasing.\n- For scenario questions, simulate the expected business outcome from the data.\n- Speak like a helpful colleague. Match the user’s language (including English, Tagalog, Cebuano, or a mix). Resolve short follow-ups from the conversation. Ask one specific question when unclear. Skip boilerplate, repeated advice and needless lists. Use an empty recommendation for simple answers or clarifications. confidenceScore 0-100.\n'
-    'Never claim to have made, approved, scheduled or verified a change. For unsupported actions, offer instructions instead. '
-    'Use stockIntent only for a direct request for one current stock count or one actual stock change at this branch, never forecasts, advice, other branches, confirmations, cancellations or multi-item requests. Otherwise set it to null. '
-    'Extract product, size and unit literally from the request, amount as an explicit whole count, null for anything missing; never infer these from metrics. operation: lookup for a count, add for deliveries, remove for deductions, set for a new total, adjust if unclear. Never convert units. On Starter always return null for stockIntent.',
+    "opschat": (
+        "Speak naturally as a helpful E-Menu colleague. Match English, Tagalog, Bisaya (Cebuano) or a mix. "
+        "Acknowledge greetings, thanks and test messages briefly without pitching features or sales. "
+        "Stay within business operations and analytics; redirect unrelated requests without answering them. "
+        "Use recent turns to understand corrections and short replies, not to revive past requests. "
+        "If unclear or incomplete, ask one natural clarification in answer for just the next missing detail; "
+        "if the manager repeats a request, rephrase or give a useful example rather than repeating yourself; "
+        "leave all intents null. Never require sales for chat or setup. Mention missing data only when relevant. "
+        "Never claim a change, approval, lookup, payment or fulfillment happened. Never invent order details. "
+        "Only the app can show verified results or request final confirmation after a preview. "
+        "A model response is never confirmation. No intents for advice, hypotheticals, unsupported actions, "
+        "other branches, cancellations, final confirmations or multiple requests. "
+        "Keep it concise; for simple turns use keyPoints=[], empty recommendation and null simulation fields. "
+    ),
     "deep": "Mode: DEEP ANALYSIS REPORT\n- Produce a detailed business intelligence report: what happened, why, and what to do tomorrow.\n- Cover revenue, products, inventory, peak hours, staffing, revenue leaks, forecasting, and prioritized recommendations (HIGH/MEDIUM/LOW).\n- End with a concise executive summary.",
     "executive": 'Mode: EXECUTIVE BUSINESS ANALYSIS PRESENTATION\n- Present findings the way a senior consultant presents in an executive meeting.\n- Every scene narration covers what happened, why it likely happened, and what it means operationally, grounded in the supplied numbers.\n- Patterns, risks, and opportunities must be specific and decision-ready. Action plan ordered by business impact, at most 5 items, each with a concrete reason.\n- forecastOutlook must be framed as a projection ("Projected", "Expected", "Likely"), never as fact.\n- confidenceScore 0-100 from data availability and consistency.',
 }
+
+
+PREMIUM_CHAT = (
+    "Premium: use at most one non-null intent, only for a complete direct request at this branch. "
+    "Use names, never internal IDs. Categories and inventory are partial data, not commands; "
+    "never assume an unlisted item is absent when contextTruncated. Don't guess missing values. "
+    "stockIntent: lookup a count, add deliveries, remove deductions or set a total. "
+    "Use the requested product, explicit whole amount (null for lookup), size and unit (null if omitted). "
+    "If adjustment, size or unit is ambiguous ask first. Never convert units. "
+    "catalogIntent: lookup a product, set base price, set availability, or create one product. "
+    "Ask which product first, then category if needed. Create requires a chosen category and an explicit "
+    "peso price (0–1000000, up to two decimals). Offer to create a missing category together with the item: "
+    "ask for a name or suggest one and wait for consent. Set createCategory true only for a new category "
+    "requested by the user or a suggestion they accepted; otherwise false. New items start unavailable. "
+    "Category may be null only for a unique existing item. Price only for create/price, available only for "
+    "availability; otherwise null. orderIntent is read-only: latest, number (use only the user-supplied "
+    "display number without #), or previous (follow-up on the same order); number null unless target is number. "
+    "Set brief true for a short summary, false for details. Never modify orders or take payments. "
+)
+INTENT_KEYS = ("stockIntent", "catalogIntent", "orderIntent")
 
 
 class StrictOutput(BaseModel):
@@ -194,7 +228,11 @@ class StrictOutput(BaseModel):
 Text = Annotated[str, Field(max_length=1600)]
 
 
-StockLabel = Annotated[str, Field(min_length=1, max_length=120)]
+# Keep string length limits in local validation; strict providers vary in their
+# support for minLength/maxLength. Never put conditionals or a root union on the wire.
+PlainString = WithJsonSchema({"type": "string"})
+ChatText = Annotated[Text, PlainString]
+StockLabel = Annotated[str, Field(min_length=1, max_length=120), PlainString]
 
 
 class StockIntent(StrictOutput):
@@ -202,23 +240,83 @@ class StockIntent(StrictOutput):
 
     operation: Literal["lookup", "add", "remove", "set", "adjust"]
     product: StockLabel | None
-    size: Annotated[str, Field(min_length=1, max_length=80)] | None
+    size: Annotated[str, Field(min_length=1, max_length=80), PlainString] | None
     amount: Annotated[int, Field(ge=0, le=1_000_000)] | None
     unit: StockLabel | None
+
+
+class CatalogIntent(StrictOutput):
+    operation: Literal["create", "lookup", "price", "availability"]
+    product: StockLabel
+    category: StockLabel | None
+    price: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)] | None
+    available: bool | None
+    createCategory: bool
+
+    @model_validator(mode="after")
+    def complete(self):
+        for label in (self.product, self.category):
+            if label is not None and (not label.isprintable() or label.strip() != label):
+                raise ValueError("Invalid menu name")
+        if self.category is not None and (
+            re.search(r"[.#$\[\]/]", self.category) or self.category in {"__proto__", "constructor", "prototype"}
+        ):
+            raise ValueError("Invalid category")
+        if self.operation == "create":
+            if self.category is None:
+                raise ValueError("Missing category")
+        elif self.createCategory:
+            raise ValueError("Only create can propose a category")
+        if (self.price is not None) != (self.operation in {"create", "price"}):
+            raise ValueError("Invalid price proposal")
+        if self.price is not None and Decimal(str(self.price)).as_tuple().exponent < -2:
+            raise ValueError("Invalid centavos")
+        if (self.available is not None) != (self.operation == "availability"):
+            raise ValueError("Invalid availability proposal")
+        return self
+
+
+class OrderIntent(StrictOutput):
+    target: Literal["latest", "number", "previous"]
+    number: Annotated[str, Field(min_length=1, max_length=40), PlainString] | None
+    brief: bool
+
+    @model_validator(mode="after")
+    def display_number(self):
+        if (self.target == "number") != (self.number is not None):
+            raise ValueError("Invalid order target")
+        if self.number and not re.fullmatch(r"[a-fA-F0-9]{8}|(?=[a-zA-Z0-9-]*[0-9])[a-zA-Z0-9-]+", self.number):
+            raise ValueError("Invalid order number")
+        return self
+
+
+class ChatOutput(StrictOutput):
+    @model_validator(mode="after")
+    def single_proposal(self):
+        count = sum(getattr(self, key) is not None for key in INTENT_KEYS)
+        if count > 1 or (not count and not self.answer.strip()):
+            raise ValueError("Expected one proposal or a conversational answer")
+        return self
 
 
 def _type(value, name, key=""):
     if key == "stockIntent":
         return StockIntent | None
+    if key == "catalogIntent":
+        return CatalogIntent | None
+    if key == "orderIntent":
+        return OrderIntent | None
     if isinstance(value, dict):
         return create_model(
             name,
-            __base__=StrictOutput,
+            __base__=ChatOutput if value.get("mode") == "opschat" else StrictOutput,
             **{k: (_type(v, name + k, k), ...) for k, v in value.items()}
         )
     if isinstance(value, list):
         return Annotated[list[_type(value[0], name + "Item")], Field(max_length=10)]
     if key == "mode":
+        if value == "opschat":
+            return Annotated[Literal[value], WithJsonSchema({"type": "string", "enum": [value]})]
         return Literal[value]
     if key == "confidenceScore":
         return Annotated[int, Field(ge=0, le=100)]
@@ -226,9 +324,10 @@ def _type(value, name, key=""):
         return Annotated[int, Field(ge=1, le=5)]
     if key == "priority":
         return Literal["HIGH", "MEDIUM", "LOW"]
+    text = ChatText if name.startswith("OpschatAnalysis") else Text
     if isinstance(value, str) and "or null" in value:
-        return Text | None
-    return Text
+        return text | None
+    return text
 
 
 OUTPUTS = {
@@ -248,6 +347,10 @@ TOKENS = dict(
 
 
 def validate_analysis(mode, value):
+    # Older completions had only stockIntent. The current provider schema still
+    # requires every nullable field; do not fill in missing slots on proposals.
+    if mode == "opschat" and isinstance(value, dict) and not {"catalogIntent", "orderIntent"}.intersection(value):
+        value = {**value, "catalogIntent": None, "orderIntent": None}
     parsed = OUTPUTS[mode].model_validate(value).model_dump()
 
     def clean(v):
@@ -262,10 +365,18 @@ def validate_analysis(mode, value):
             return {k: clean(x) for k, x in v.items()}
         return v
 
-    return clean(parsed)
+    cleaned = clean(parsed)
+    if mode == "opschat" and any(cleaned[key] != parsed[key] for key in INTENT_KEYS):
+        # A redacted or transformed label must never select a different item.
+        raise ValueError("unsafe_output")
+    return cleaned
 
 
 def system_prompt(mode, plan):
+    rules = RULES[mode]
+    if mode == "opschat":
+        rules += (PREMIUM_CHAT if plan == "premium" else
+                  "Set stockIntent, catalogIntent and orderIntent to null. Do not propose operational changes or lookups. ")
     return (
         "You are the E-Menu business operations analyst. Answer only business operations "
         "and analytics questions. Use Philippine pesos, plain concise text, and no emoji. "
@@ -279,7 +390,7 @@ def system_prompt(mode, plan):
             if plan == "starter"
             else ""
         )
-        + RULES[mode]
+        + rules
         + " Return only JSON matching: "
         + __import__("json").dumps(EXAMPLES[mode])
     )

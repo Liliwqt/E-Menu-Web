@@ -161,9 +161,63 @@ export function stockConversation({ text, inventory, context = null, branchLabel
     if (!named && !stock && !changes.length && !change && !matches.length && !/\b(left|remaining|available|natira|natitira|nabilin)\b/.test(phrase)) return null;
     if (named || !matches.length) return clarify('I couldn’t match that request here. Please use the exact menu name, size and stock unit for this branch.');
   }
+  return resolveStock({ rows, products, matches, label, branchLabel, operation, amount, requestedSize, requestedUnit, partial: leftover && !named });
+}
+
+// The model interprets the sentence, not the inventory keys. Re-read exact
+// names, counts and units from user turns; don't use the assistant's examples.
+export function stockProposal(hint, { inventory, branchLabel }, turns) {
+  const { product, operation, size, unit, amount } = hint;
+  if (!['lookup', 'add', 'remove', 'set', 'adjust'].includes(operation) ||
+      typeof product !== 'string' || !product.trim() ||
+      (size != null && typeof size !== 'string') || (unit != null && typeof unit !== 'string') ||
+      (operation === 'lookup' ? amount != null : !Number.isInteger(amount) || amount < 0 || amount > MAX_COUNT)) return null;
+  const rows = catalog(inventory);
+  const products = [...new Map(rows.map(row => [productKey(row), row])).values()];
+  const matches = products.filter(row => normalize(row.productName) === normalize(product));
+  const names = products.map(row => normalize(row.productName));
+  const sizes = [...rows.map(row => normalize(row.size)), 'small', 'medium', 'large', 'extra large', 'regular'];
+  const units = [...UNITS.keys(), ...rows.map(row => normalize(row.unit))];
+  let named, requestedSize, requestedUnit, count;
+  // Start over at a new explicit request for a named item. Earlier sales
+  // questions and abandoned adjustments must not supply (or veto) its count.
+  const start = turns.findLastIndex(turn => {
+    if (turn.role !== 'user') return false;
+    const { value, rest } = extract(normalize(turn.text), names);
+    return value && [ADD, REMOVE, SET, CHANGE].some(verb => verb.test(rest));
+  });
+  for (const { role, text } of turns.slice(Math.max(0, start))) {
+    if (role !== 'user') continue;
+    const item = extract(normalize(text), names);
+    const variant = extract(item.rest, sizes);
+    const measure = extract(variant.rest.replace(/\bcan you\b/g, ''), units);
+    const words = measure.rest;
+    if (item.multiple || variant.multiple || measure.multiple || /\b(branches?|outlet|transfer|location)\b/.test(words)) return null;
+    named = item.value || named;
+    requestedSize = variant.value || requestedSize;
+    requestedUnit = unitKey(measure.value) || requestedUnit;
+    if (operation === 'lookup') continue;
+    if (/[-−–+.₱$]\s*\d|\d\s*[,/:×-]\s*\d|[¼½¾%]|\b(half|negative|hundred|thousand)\b/i.test(text) ||
+        /\b(not|never|don t|dont|cancel|stop|hindi|huwag|wag|ayaw|dili|if|should|kung)\b/.test(words)) return null;
+    if ((ADD.test(words) && operation !== 'add') || (REMOVE.test(words) && operation !== 'remove') || (SET.test(words) && operation !== 'set')) return null;
+    const counts = words.split(' ').filter(word => /^\d+$/.test(word) || COUNTS.has(word));
+    if (counts.length > 1) return null;
+    if (counts.length) count = COUNTS.get(counts[0]) ?? Number(counts[0]);
+  }
+  if (named !== normalize(product) || (operation !== 'lookup' && amount !== count) ||
+      (size && requestedSize && normalize(size) !== requestedSize) ||
+      (unit && requestedUnit && unitKey(normalize(unit)) !== requestedUnit)) return null;
+  const label = row => `${row.productName} (${row.categoryId})`;
+  const turn = resolveStock({ rows, products, matches, label, branchLabel, operation, amount, requestedSize, requestedUnit });
+  if (turn.request && ((size && normalize(size) !== normalize(turn.request.size)) ||
+      (unit && unitKey(normalize(unit)) !== unitKey(normalize(turn.request.unit))))) return null;
+  return turn;
+}
+
+function resolveStock({ rows, products, matches, label, branchLabel, operation, amount, requestedSize, requestedUnit, partial }) {
   const draft = { operation, amount, unit: requestedUnit };
   const next = { branchLabel, size: requestedSize, pending: draft };
-  if (matches.length !== 1 || (leftover && !named)) {
+  if (matches.length !== 1 || partial) {
     const options = unique((matches.length ? matches : products).map(label));
     if (!options.length) return clarify('I don’t see any inventory items in this branch.');
     if (matches.length > 1 && options.length === 1) return clarify('Those menu items have the same name and category. Please select the item on the Inventory page.');

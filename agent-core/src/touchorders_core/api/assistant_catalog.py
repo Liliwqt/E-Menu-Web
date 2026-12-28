@@ -26,6 +26,7 @@ class CatalogPreview(StockScope):
     operation: Literal["lookup", "create", "price", "availability"]
     available: StrictBool | None = None
     categoryId: str = Field(min_length=1, max_length=120)
+    createCategory: StrictBool = False
     productName: str = Field(min_length=1, max_length=120)
     itemId: str | None = Field(default=None, min_length=1, max_length=120)
     price: float | None = Field(default=None, strict=True, ge=0, le=1_000_000, allow_inf_nan=False)
@@ -40,6 +41,8 @@ class CatalogPreview(StockScope):
             raise ValueError("A category metadata key cannot be an item")
         if not self.productName.isprintable() or self.productName != self.productName.strip():
             raise ValueError("Use a non-blank product name with no control characters")
+        if self.operation != "create" and "createCategory" in self.model_fields_set:
+            raise ValueError("Only a new product can request a new category")
         if (self.operation == "create") != (self.itemId is None):
             raise ValueError("Only new products use a server-generated key")
         if self.operation in {"create", "price"}:
@@ -77,11 +80,18 @@ def _label(value):
 
 
 def _plan(branch, body, item_id):
-    categories = branch.get("categories")
-    entries = categories.get(body.categoryId) if isinstance(categories, dict) else None
+    categories = branch.get("categories", {})
     category = _label(body.categoryId)
-    if not isinstance(entries, dict) or any(k != body.categoryId and _label(k) == category for k in categories):
-        raise HTTPException(409, "Choose an unambiguous existing menu category.")
+    if body.createCategory:
+        # Preview and confirmation must both see an unused name, even in orphaned stock.
+        for index in (categories, branch.get("inventory", {})):
+            if not isinstance(index, dict) or any(_label(key) == category for key in index):
+                raise HTTPException(409, "Choose a new category name not used by the menu or older stock.")
+        entries = {}
+    else:
+        entries = categories.get(body.categoryId) if isinstance(categories, dict) else None
+        if not isinstance(entries, dict) or any(k != body.categoryId and _label(k) == category for k in categories):
+            raise HTTPException(409, "Choose an unambiguous existing menu category.")
     name = _label(body.productName)
     for key, other in entries.items():
         if (key != item_id and not key.startswith("_") and isinstance(other, dict)
@@ -118,6 +128,8 @@ def _plan(branch, body, item_id):
             raise HTTPException(409, "This item already has those settings.")
     result = {"operation": body.operation, "categoryId": body.categoryId, "productName": body.productName,
               "itemId": item_id, "before": before, "after": after}
+    if body.createCategory:
+        result["createCategory"] = True
     # Bind the observed target without copying large photos into the pending record.
     state = [entries.get("_createdAt"), item, inventory, result]
     version = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
@@ -135,7 +147,7 @@ def preview(branch, uid, body, now):
         if row["expiresAt"] <= now:
             del pending[actor]
     pending[uid] = {**ticket, "itemId": item_id, "version": version,
-                    "request": body.model_dump(exclude={"companyId", "branchId"}, exclude_none=True)}
+                    "request": body.model_dump(exclude={"companyId", "branchId"}, exclude_defaults=True)}
     return {**result, **ticket}
 
 
@@ -165,6 +177,8 @@ def _apply(branch, result, uid, now):
         available = after["available"]
         branch["categories"][category][item_id].update(available=available, manualUnavailable=not available)
         return f"Made {'available' if available else 'unavailable'}: {name} in {category}"
+    if result.get("createCategory"):
+        branch.setdefault("categories", {})[category] = {"_createdAt": now}
     branch["categories"][category][item_id] = {
         "name": name, **after, "manualUnavailable": True, "sizes": {"Medium": {"priceModifier": 0}},
     }
@@ -172,6 +186,8 @@ def _apply(branch, result, uid, now):
         "productName": name, "unit": "units", "stock": 0, "currentStock": 0,
         "lastModifiedBy": uid, "lastUpdated": now,
     }}}
+    if result.get("createCategory"):
+        return f"Added category: {category} and item: {name}"
     return f"Added item: {name} in {category}"
 
 

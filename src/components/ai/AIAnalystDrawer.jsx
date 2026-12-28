@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useBranchData } from '../../context/BranchDataContext';
 import { branchLabel as branchNameFor } from '../../lib/branchLabel';
 import { generateAIAnalysis, assistantTransport } from '../../lib/aiAnalystService';
-import { assistantConversation, awaitingReply } from '../../lib/assistantConversation';
+import { assistantConversation, assistantProposal, awaitingReply } from '../../lib/assistantConversation';
 import AssistantVoice from './AssistantVoice';
 import { useSubscription } from '../../context/SubscriptionContext';
 import { canUseAiMode } from '../../lib/planFeatures';
@@ -115,22 +115,14 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
   const branchLabel = branchNameFor({ workspace, branchId });
   const managerNickname = nickname || user?.email?.split('@')[0] || 'Manager';
   useEffect(() => {
-    if (open) {
-      setMessages((prev) => prev.length > 0 ? prev : [{
-        id: nextId(),
-        role: 'ai',
-        localOnly: true,
-        text: `${timeOfDayLabel()}, ${managerNickname}. ${operationsEnabled
-          ? 'I can update your menu and stock, look up orders or explain sales. Try “Create a product”. I’ll ask before each change.'
-          : 'What would you like to know about your sales or products?'}`,
-      }]);
-      setTimeout(() => inputRef.current?.focus(), 250);
-    }
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!open) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 250);
+    return () => clearTimeout(timer);
+  }, [open]);
 
   // Auto-run a module action when opened from an AI suite card.
   useEffect(() => {
-    if (open && initialAction?.mode && hasOrders && !pending) {
+    if (open && initialAction?.mode && (hasOrders || initialAction.mode === 'opschat') && !pending) {
       runMode(initialAction.mode, {
         userText: initialAction.userText,
         scenario: initialAction.scenario || initialAction.userText,
@@ -178,7 +170,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
     function replyLocal({ text, state = {}, preferences: revised }) {
       if (revised) setPreferences(revised);
       setDialog(state);
-      const reply = { id: nextId(), role: 'ai', text, localOnly: true };
+      const reply = { id: nextId(), role: 'ai', text, localOnly: true, endRequest: true };
       setMessages(prev => [...prev, reply].slice(-12));
     }
     try {
@@ -191,24 +183,25 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
         const local = await assistantConversation(request);
         if (local) return replyLocal(local);
       }
-      setDialog({});
-      if (!hasOrders) return replyLocal({ text: 'Sales analysis needs a first order. I can still help with stock and the menu.' });
+      if (mode !== 'opschat' && !hasOrders) return;
       // Chat modes carry recent turns so follow-ups resolve in context; one-click reports don't.
       const isChat = mode === 'opschat' || mode === 'simulation';
       const conversation = isChat
-        ? messages
+        ? messages.slice(messages.findLastIndex(m => m.endRequest) + 1)
           .filter((m) => (m.role === 'user' || m.role === 'ai') && m.text && !m.localOnly)
           .slice(-MAX_CONTEXT_TURNS)
           .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text }))
         : undefined;
-      const extra = { ...(scenario ? { scenario } : {}), ...(conversation ? { conversation } : {}) };
+      const extra = { ...(scenario || userText ? { scenario: scenario || userText } : {}), ...(conversation ? { conversation } : {}) };
       const payload = { ...aiAnalyticsData, reportContext: reportContext(extra) };
       // Question-specific modes (chat/simulation) are always fresh; the fixed one-click modes
       // (live/briefing/leak) are cache-first — the service cooldown guards repeat clicks.
       const result = await generateAIAnalysis(payload, branchId, isChat, mode);
-      if (mode === 'opschat' && result.stockIntent) {
-        return replyLocal(await assistantConversation({ ...request, state: {}, hint: result.stockIntent }));
+      if (mode === 'opschat') {
+        const action = await assistantProposal(request, result, conversation);
+        if (action) return replyLocal(action);
       }
+      setDialog({});
       const text = result.answer
         || result.summary
         || result.greeting
@@ -271,6 +264,9 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
         </header>
 
         <div className="ai-drawer__body" role="log" aria-label="Conversation" ref={bodyRef}>
+          {!messages.length && <p style={{ color: 'var(--text-3)', margin: 0 }}>
+            {operationsEnabled ? 'Ask about your branch or request a change. You’ll review each change before saving.' : 'Ask about your products or sales.'}
+          </p>}
           {messages.map((m) => <AiMessage key={m.id} msg={m} />)}
           {!busy && (pending || dialog.choices?.length > 0) && (
             <div className="ai-stock-actions">
@@ -337,7 +333,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
 
         <div className="ai-drawer__input">
           <button className="btn btn--ghost btn--icon" aria-label="Voice options" aria-expanded={voiceOpen}
-            disabled={busy || (!hasOrders && !operationsEnabled)} onClick={() => setVoiceOpen(value => !value)}>
+            disabled={busy || !!dialog.uncertain} onClick={() => setVoiceOpen(value => !value)}>
             <Mic size={18} />
           </button>
           <input
@@ -350,9 +346,9 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
               if (!e.target.value.trim()) setInputMode('opschat');
             }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-            placeholder={dialog.preview ? 'Confirm, cancel or correct…' : operationsEnabled ? 'Ask or request a change…' : hasOrders ? 'Ask about sales or products…' : 'Analysis needs a first order'}
+            placeholder={dialog.preview ? 'Confirm, cancel or correct…' : operationsEnabled ? 'Ask or request a change…' : 'Ask about sales or products…'}
             maxLength={2000}
-            disabled={busy || !!dialog.uncertain || (!hasOrders && !operationsEnabled)}
+            disabled={busy || !!dialog.uncertain}
             aria-label="Message the AI assistant"
           />
           <button className="btn btn--primary btn--icon" onClick={() => send()} disabled={busy || !!dialog.uncertain || !input.trim()} aria-label="Send">

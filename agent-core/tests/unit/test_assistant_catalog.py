@@ -65,6 +65,104 @@ def test_create_requires_confirmation_and_retries_return_original_receipt(stock_
     post("catalog/confirm", body, uid="owner", status=409)
 
 
+NEW_CATEGORY = {**CREATE, "categoryId": "Fresh Juices", "createCategory": True}
+
+
+def test_first_category_and_item_share_one_confirmation_audit_and_receipt(stock_system):
+    db, service, post = stock_system
+    del branch(db)["categories"], branch(db)["inventory"]
+    initial = deepcopy(branch(db))
+    preview = post("catalog/preview", NEW_CATEGORY)
+    assert preview["createCategory"] is True and preview["before"] is None
+    assert preview["categoryId"] == "Fresh Juices" and preview["productName"] == "Buko Juice"
+    pending = branch(db)["assistantCatalogPreviews"]
+    assert pending["manager"]["request"]["createCategory"] is True
+    assert branch(db) == {**initial, "assistantCatalogPreviews": pending}
+    body = confirmation(preview)
+    post("catalog/confirm", {**body, "confirmed": False}, status=422)
+    post("catalog/confirm", {**body, "createCategory": True}, status=422)
+    post("catalog/confirm", body, uid="owner", status=409)
+    assert branch(db) == {**initial, "assistantCatalogPreviews": pending}
+
+    service.clock = lambda: NOW + 500
+    assert post("catalog/confirm", body) == {**preview, "duplicate": False}
+    item_id = preview["itemId"]
+    saved = branch(db)
+    assert saved["categories"] == {"Fresh Juices": {"_createdAt": NOW + 500, item_id: {
+        "name": "Buko Juice", "price": 75.25, "available": False, "manualUnavailable": True,
+        "sizes": {"Medium": {"priceModifier": 0}},
+    }}}
+    assert saved["inventory"] == {"Fresh Juices": {item_id: {"sizes": {"Medium": {
+        "productName": "Buko Juice", "unit": "units", "stock": 0, "currentStock": 0,
+        "lastModifiedBy": "manager", "lastUpdated": NOW + 500,
+    }}}}}
+    assert "assistantCatalogPreviews" not in saved
+    receipt, = saved["assistantCatalogReceipts"].values()
+    log, = saved["menuLogs"].values()
+    assert receipt == {"actorUid": "manager", "timestamp": NOW + 500, "result": preview}
+    assert log == {"actorUid": "manager", "timestamp": NOW + 500,
+                   "action": "Added category: Fresh Juices and item: Buko Juice"}
+    del receipt["result"]["before"]  # RTDB omits nulls on replay.
+    service.clock = lambda: NOW + 360_000
+    assert post("catalog/confirm", body) == {**preview, "duplicate": True}
+    assert branch(db) == saved
+
+
+def test_category_creation_is_explicit_and_strictly_for_new_items(stock_system):
+    db, _, post = stock_system
+    before = deepcopy(db.data)
+    for flag in (1, 0, "true", "false", None):
+        post("catalog/preview", {**NEW_CATEGORY, "createCategory": flag}, status=422)
+    for operation in (LOOKUP, PRICE, DISABLE):
+        post("catalog/preview", {**operation, "createCategory": True}, status=422)
+    for category in ("", " Fresh Juices", "a/b", "__proto__", "x" * 121):
+        post("catalog/preview", {**NEW_CATEGORY, "categoryId": category}, status=422)
+    post("catalog/preview", {**NEW_CATEGORY, "createCategory": False}, status=409)
+    post("catalog/preview", {**CREATE, "categoryId": "Fresh Juices"}, status=409)
+    post("catalog/preview", {**CREATE, "createCategory": True}, status=409)
+    assert db.data == before
+
+
+@pytest.mark.parametrize("node", ["categories", "inventory"])
+@pytest.mark.parametrize("name", ["Fresh Juices", "ＦＲＥＳＨ   juices"])
+def test_category_or_old_stock_collision_rejected_at_preview_and_confirmation(stock_system, node, name):
+    db, _, post = stock_system
+    body = confirmation(post("catalog/preview", NEW_CATEGORY))
+    branch(db)[node][name] = {"old": {"name": "Existing"}}
+    before = deepcopy(db.data)
+    post("catalog/preview", NEW_CATEGORY, status=409)
+    post("catalog/confirm", body, status=409)
+    assert db.data == before
+
+
+def test_competing_new_category_previews_never_merge(stock_system):
+    db, _, post = stock_system
+    first = post("catalog/preview", NEW_CATEGORY, uid="owner")
+    second = post("catalog/preview", {**NEW_CATEGORY, "productName": "Lemonade"})
+    post("catalog/confirm", confirmation(first), uid="owner")
+    before = deepcopy(db.data)
+    post("catalog/confirm", confirmation(second), status=409)
+    assert db.data == before and len(branch(db)["menuLogs"]) == 1
+
+
+@pytest.mark.parametrize("block", ["role", "closing", "entitlement"])
+def test_new_category_rechecks_access_before_saving(stock_system, block):
+    db, _, post = stock_system
+    for uid in (STAFF, KIOSK):
+        post("catalog/preview", NEW_CATEGORY, uid=uid, status=403)
+    body = confirmation(post("catalog/preview", NEW_CATEGORY))
+    if block == "role":
+        branch(db)["users"]["manager"]["role"] = "staff"
+    elif block == "closing":
+        db.data[COMPANY]["lifecycle"] = {"status": "closing"}
+    else:
+        db.data["billingEntitlements"][COMPANY][BRANCH]["plan"] = "starter"
+    before = deepcopy(db.data)
+    post("catalog/preview", NEW_CATEGORY, status=403)
+    post("catalog/confirm", body, status=403)
+    assert db.data == before
+
+
 PRICE = {**LOOKUP, "operation": "price", "price": 89.99}
 
 

@@ -57,6 +57,31 @@ def test_item_edit_preserves_current_stock_and_metadata_and_initializes_only_mis
     assert len(result["menuLogs"]) == 1
 
 
+def test_first_menu_item_and_category_share_one_authorized_idempotent_transaction(system):
+    db, _, now = system
+    service = FirebaseCatalogInventoryService(db, clock=lambda: now)
+    body = edit("create_item_with_category")
+    branch(db).pop("categories")
+    with pytest.raises(HTTPException) as collision:
+        service.apply(uid="manager", body=body)
+    assert collision.value.status_code == 409  # Orphaned stock
+    branch(db).pop("inventory")
+    with pytest.raises(HTTPException) as denied:
+        service.apply(uid=STAFF, body=body)
+    assert denied.value.status_code == 403 and "categories" not in branch(db)
+    assert service.apply(uid="manager", body=body)["initialized"] == 2
+    assert service.apply(uid="manager", body=body)["duplicate"]
+    with pytest.raises(HTTPException) as stale:
+        service.apply(uid="manager", body=edit("create_item_with_category", categoryId="Other"))
+    assert stale.value.status_code == 409
+    result = branch(db)
+    assert list(result["categories"]) == ["Drinks"]
+    assert result["categories"]["Drinks"]["_createdAt"] == now
+    assert result["categories"]["Drinks"]["tea"]["price"] == 80
+    assert size(db)["stock"] == 1
+    assert len(result["menuLogs"]) == len(result["catalogStockOperations"]) == 1
+
+
 def test_creation_with_jpeg_and_deletion_are_audited_atomic_and_stay_scoped(system):
     db, _, now = system
     service = FirebaseCatalogInventoryService(db, clock=lambda: now)

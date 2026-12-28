@@ -72,8 +72,10 @@ export function renameCategory(branchId, oldName, newName) {
   });
 }
 
-export function addItemToFirebase(branchId, categoryId, itemId, item) {
-  return catalogInventoryOperation(branchId, { action: 'create_item', categoryId, itemId, ...item });
+export function addItemToFirebase(branchId, categoryId, itemId, item, createCategory = false) {
+  return catalogInventoryOperation(branchId, {
+    ...item, action: createCategory ? 'create_item_with_category' : 'create_item', categoryId, itemId,
+  });
 }
 
 export function deleteItem(branchId, categoryId, itemId) {

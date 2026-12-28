@@ -24,7 +24,13 @@ function slugify(name) {
   return String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || `item_${Date.now()}`;
 }
 
-function ItemModal({ mode, branchId, category, itemKey, item, categories, onClose }) {
+function categoryNameError(name) {
+  if (!name.trim()) return 'Enter a category name.';
+  if (/[.#$[\]/]/.test(name)) return 'Category names cannot contain . # $ [ ] or /.';
+  return '';
+}
+
+function ItemModal({ mode, branchId, category, itemKey, item, categories, createCategory, onClose }) {
   const [name, setName] = useState(item?.name || '');
   const [price, setPrice] = useState(item?.price ?? '');
   const [description, setDescription] = useState(item?.description || '');
@@ -80,7 +86,8 @@ function ItemModal({ mode, branchId, category, itemKey, item, categories, onClos
     setError('');
     if (!name.trim()) { setError('Item name is required.'); return; }
     if (price === '' || Number.isNaN(Number(price))) { setError('Enter a valid base price.'); return; }
-    if (!targetCategory) { setError('Pick a category.'); return; }
+    const categoryError = createCategory ? categoryNameError(targetCategory) : '';
+    if (categoryError || !targetCategory.trim()) { setError(categoryError || 'Pick a category.'); return; }
     for (const s of extraSizes) {
       if (s.name.trim() && (Number.isNaN(parseFloat(s.priceModifier)) || parseFloat(s.priceModifier) < 0)) {
         setError(`Additional price for "${s.name.trim()}" must be 0 or more.`);
@@ -96,7 +103,7 @@ function ItemModal({ mode, branchId, category, itemKey, item, categories, onClos
         ...(imagePreview && imageChanged ? { imageUrl: imagePreview } : {}),
       };
       if (mode === 'add') {
-        await addItemToFirebase(branchId, targetCategory, slugify(name), payload);
+        await addItemToFirebase(branchId, targetCategory.trim(), slugify(name), payload, createCategory);
       } else {
         await updateItem(branchId, category, itemKey, payload);
       }
@@ -120,7 +127,7 @@ function ItemModal({ mode, branchId, category, itemKey, item, categories, onClos
         <>
           <button className="btn btn--ghost" onClick={onClose} disabled={saving}>Cancel</button>
           <button className="btn btn--primary" onClick={save} disabled={saving}>
-            {saving ? <span className="spinner" style={{ borderTopColor: '#fff', borderColor: 'rgba(255,255,255,0.3)' }} /> : mode === 'add' ? 'Add item' : 'Save changes'}
+            {saving ? <span className="spinner" style={{ borderTopColor: '#fff', borderColor: 'rgba(255,255,255,0.3)' }} /> : createCategory ? 'Add category and item' : mode === 'add' ? 'Add item' : 'Save changes'}
           </button>
         </>
       }
@@ -155,10 +162,13 @@ function ItemModal({ mode, branchId, category, itemKey, item, categories, onClos
             <input id="menu-field-2" className="input num" type="number" min="0" step="0.01" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
           </div>
           <div>
-            <label className="field-label" htmlFor="menu-field-3">Category *</label>
-            <select id="menu-field-3" className="select" value={targetCategory} onChange={(e) => setTargetCategory(e.target.value)} disabled={mode === 'edit'}>
+            <label className="field-label" htmlFor="menu-field-3">{createCategory ? 'New category' : 'Category'} *</label>
+            {createCategory ? (
+              <input id="menu-field-3" className="input" maxLength={120} placeholder="e.g. Drinks"
+                value={targetCategory} onChange={e => setTargetCategory(e.target.value)} />
+            ) : <select id="menu-field-3" className="select" value={targetCategory} onChange={(e) => setTargetCategory(e.target.value)} disabled={mode === 'edit'}>
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+            </select>}
           </div>
         </div>
 
@@ -262,6 +272,8 @@ export default function MenuPage() {
   const canToggle = operational && can(CAP.TOGGLE_AVAILABILITY);
   const [collapsed, setCollapsed] = useState({});
   const [newCategory, setNewCategory] = useState('');
+  const [categoryError, setCategoryError] = useState('');
+  const categoryInput = useRef(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // Which category is being renamed, and the value in its input. Renaming is a
@@ -319,6 +331,22 @@ export default function MenuPage() {
     }
   }
 
+  function submitCategory(event) {
+    event.preventDefault();
+    if (busy || !canManageCategories || !loaded || readError) return;
+    const name = newCategory.trim();
+    const message = categoryNameError(name);
+    if (message) {
+      setCategoryError(message);
+      categoryInput.current?.focus();
+      return;
+    }
+    run('addcat', async () => {
+      await addCategory(branchId, name);
+      setNewCategory('');
+    });
+  }
+
   function submitRename(current) {
     const next = renameValue.trim();
     if (!next || next === current) return;
@@ -368,7 +396,9 @@ export default function MenuPage() {
           <button className="btn btn--secondary btn--sm" onClick={() => setLogsOpen(true)}>
             <ScrollText size={14} /> Change log
           </button>
-          <button className="btn btn--primary btn--sm" onClick={() => setModal({ mode: 'add' })} disabled={categories.length === 0 || !canEditMenu} hidden={!canEditMenu}>
+          <button className="btn btn--primary btn--sm" hidden={!canEditMenu}
+            disabled={!canEditMenu || !loaded || !!readError || !!busy || (!categories.length && !canManageCategories)}
+            onClick={() => setModal(categories.length ? { mode: 'add' } : { mode: 'add', createCategory: true, category: newCategory.trim() })}>
             <Plus size={14} /> Add item
           </button>
         </div>
@@ -391,20 +421,19 @@ export default function MenuPage() {
           {canManageCategories && (
             <details open={categories.length === 0}>
               <summary>Add category</summary>
-              <form className="menu__addCat" onSubmit={(event) => {
-                event.preventDefault();
-                if (!newCategory.trim() || busy === 'addcat') return;
-                run('addcat', async () => { await addCategory(branchId, newCategory); setNewCategory(''); });
-              }}>
+              <form className="menu__addCat" onSubmit={submitCategory}>
                 <input
-                  className="input"
-                  value={newCategory}
-                  onChange={(event) => setNewCategory(event.target.value)}
-                  aria-label="New category name" placeholder="New category name"
+                  ref={categoryInput} className="input" maxLength={120}
+                  value={newCategory} disabled={busy === 'addcat'}
+                  onChange={(event) => { setNewCategory(event.target.value); setCategoryError(''); }}
+                  aria-label="New category name" placeholder="Category name, e.g. Drinks"
+                  aria-required="true" aria-invalid={!!categoryError}
+                  aria-describedby={categoryError ? 'menu-category-error' : undefined}
                 />
-                <button className="btn btn--secondary" disabled={!newCategory.trim() || busy === 'addcat'}>
-                  Create category
+                <button type="submit" className="btn btn--primary" disabled={!!busy}>
+                  {busy === 'addcat' ? 'Creating…' : 'Create category'}
                 </button>
+                {categoryError && <div id="menu-category-error" className="login__error" role="alert" style={{ flexBasis: '100%' }}>{categoryError}</div>}
               </form>
             </details>
           )}
@@ -419,7 +448,7 @@ export default function MenuPage() {
         <div className="empty">
           <span className="empty__icon"><UtensilsCrossed size={24} /></span>
           <div className="empty__title">Your menu starts here</div>
-          <p>{canManageCategories ? 'Create a category above, then add your first item.' : 'Your manager can add items to this branch.'}</p>
+          <p>{canManageCategories && canEditMenu ? 'Choose Add item to create your first category and item together.' : 'Your manager can add items to this branch.'}</p>
         </div>
       ) : (
         visibleCategories.length === 0 ? <div className="empty"><h2>No menu items match</h2><p>Try another search or clear the filters.</p></div> : visibleCategories.map(([cat, items]) => {
@@ -582,9 +611,10 @@ export default function MenuPage() {
         })
       )}
 
-      {modal && (
+      {modal && canEditMenu && loaded && !readError && (!modal.createCategory || canManageCategories) && (
         <ItemModal
           mode={modal.mode}
+          createCategory={modal.createCategory}
           branchId={branchId}
           category={modal.category}
           itemKey={modal.itemKey}

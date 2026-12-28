@@ -25,7 +25,12 @@ test('new item asks only for missing fields, in an existing category, and never 
     'Idagdag ang Mango Tea sa menu sa Drinks sa halagang 95.50']) {
     assert.deepEqual(turn(text)?.request, create, text);
   }
-  assert.equal(turn('Create a product', null, { categories: [] }).context, undefined);
+  const first = turn('Create a product', null, { categories: [] });
+  assert.equal(first.context.pending.asking, 'product');
+  const empty = { categories: [], inventory: {} };
+  const missing = turn('Mango Tea', first, empty);
+  assert.equal(missing.context.pending.asking, 'category');
+  assert.deepEqual(turn('95.50', turn('Drinks', missing, empty), empty).request, { ...create, createCategory: true });
   assert.equal(turn('create a product called Coffee in Drinks for 100').request, undefined);
 });
 

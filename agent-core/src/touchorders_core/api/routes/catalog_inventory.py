@@ -74,7 +74,7 @@ class SizePrice(BaseModel):
 
 
 class SaveItem(Item):
-    action: Literal["create_item", "edit_item"]
+    action: Literal["create_item", "create_item_with_category", "edit_item"]
     name: Label
     price: Money
     description: Annotated[str, StringConstraints(max_length=4000)] | None = None

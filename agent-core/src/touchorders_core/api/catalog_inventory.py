@@ -136,12 +136,16 @@ class FirebaseCatalogInventoryService:
 
         category = body.categoryId
         details = {"categoryId": category}
-        if action == "create_category":
+        new_category = action == "create_item_with_category"
+        if action == "create_category" or new_category:
+            if new_category and categories:
+                raise HTTPException(409, "The menu changed. Reopen Add item and select a category.")
             if category in categories or category in inventory:
                 raise HTTPException(409, "This category or its older stock already exists")
             categories[category] = {"_createdAt": now}
             branch["categories"] = categories
-            return [], f"Added category: {category}", details
+            if not new_category:
+                return [], f"Added category: {category}", details
 
         entries = categories.get(category)
         if not isinstance(entries, dict):
@@ -163,7 +167,7 @@ class FirebaseCatalogInventoryService:
         item_id = body.itemId
         details["itemId"] = item_id
         prior = entries.get(item_id)
-        if action == "create_item":
+        if action == "create_item" or new_category:
             if prior is not None or item_id in (inventory.get(category) or {}):
                 raise HTTPException(409, "An item or older stock with this name already exists in the category")
             prior = {"available": True}
@@ -203,5 +207,7 @@ class FirebaseCatalogInventoryService:
         initialized = _initialize(inventory, category, item_id, edited, uid, now)
         if initialized:
             branch["inventory"] = inventory
+        if new_category:
+            return initialized, f"Added category: {category} and item: {edited['name']}", details
         action_label = "Added" if action == "create_item" else "Updated"
         return initialized, f"{action_label} item: {edited['name']} in {category}", details

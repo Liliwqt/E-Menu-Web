@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assistantConversation, awaitingReply } from './assistantConversation.js';
+import { assistantConversation, assistantProposal, awaitingReply } from './assistantConversation.js';
 
 const tea = { _itemId: 'tea', _category: 'Drinks', productName: 'Mango Tea', _sizeName: 'Medium', unit: 'units' };
 const launch = 'Create a product then add 6 more then make it available';
@@ -22,11 +22,13 @@ function chat(inventory = [tea]) {
         { before, after: { price: body.price ?? 95, available: body.available ?? false } }) };
     return { status: 200, data: preview };
   };
-  const send = (text, prior, options) => assistantConversation({ text, state: prior?.state, preferences: prior?.preferences,
+  const request = (text, prior, options) => ({ text, state: prior?.state, preferences: prior?.preferences,
     inventory, inventoryLoaded: true, categories: ['Drinks'], enabled: true, branchLabel: 'Main',
     logsLoaded: true, logs: [{ orderNumber: 'ABCDEFFF', timestamp: 42, items: [{ name: 'Cake', quantity: 1 }] }],
     transports: { catalog: transport('catalog'), stock: transport('stock') }, ...options });
-  return { send, calls };
+  const send = (...args) => assistantConversation(request(...args));
+  const propose = (text, hints, history = [], prior, options) => assistantProposal(request(text, prior, options), hints, history);
+  return { send, propose, calls };
 }
 
 test('a guided creation asks for details and carries only the saved identity between domains', async () => {
@@ -86,7 +88,7 @@ test('rejects malformed sequences and keeps an unfinished request local', async 
     assert.match((await send(`add 4 Mango Tea ${suffix}`)).text, /up to three/);
   }
   assert.match((await send('x'.repeat(2001))).text, /2,000/);
-  const pending = await send('add Mango Tea');
+  const pending = await send('add Mango Tea then make it available');
   assert.ok(awaitingReply(pending.state));
   assert.ok(awaitingReply((await send('yes', pending)).state));
   assert.equal((await send('confirm', pending, { hint: { operation: 'add' } })).state, pending.state);
@@ -95,16 +97,80 @@ test('rejects malformed sequences and keeps an unfinished request local', async 
   assert.equal(calls.length, 0);
 });
 
-test('local preferences, individual orders and read-only refusals need no transport', async () => {
+test('ordinary messages and incomplete requests go to the model, not a local script', async () => {
   const { send, calls } = chat();
   const prefs = await send('keep it short', await send('Call me Jo'));
   assert.deepEqual(prefs.preferences, { name: 'Jo', brief: true });
-  assert.match((await send('hello', prefs)).text, /Hi, Jo/);
-  const order = await send('latest order', prefs);
-  assert.doesNotMatch(order.text, /Cake/);
-  assert.match((await send('items', order, { preferences: prefs.preferences })).text, /Cake/);
-  assert.match((await send('refund it', order)).text, /can’t edit/);
+  for (const text of ['test', 'hello', 'thanks', 'salamat', 'help', 'add item', 'add 3 Mango Tea', 'latest order', 'yes', 'how are sales?']) {
+    assert.equal(await send(text, prefs), null, text);
+  }
   assert.deepEqual((await send('reset preferences', prefs)).preferences, {});
-  assert.equal(calls.length, 0);
-  assert.equal((await send('add 3 Mango Tea', order)).state.domain, 'stock');
+  assert.deepEqual(calls, []);
+});
+
+const user = text => ({ role: 'user', text });
+const ai = text => ({ role: 'assistant', text });
+const create = { operation: 'create', product: 'Tea', category: 'Drinks', createCategory: true, price: 75, available: null };
+const delivery = { operation: 'add', product: 'Mango Tea', size: 'Medium', unit: 'units', amount: 6 };
+
+test('consent to a suggested category is only a preview; confirm verifies the category receipt', async () => {
+  const { send, propose, calls } = chat([]);
+  const history = [user('add item'), ai('What name?'), user('Tea for 75'), ai('Create Drinks for it?')];
+  const pending = await propose('yes', { catalogIntent: create }, history, null, { categories: [] });
+  assert.match(pending.text, /category.*Drinks.*Tea.*75.00.*0 units/);
+  assert.deepEqual(calls, [['catalog', 'preview', {operation:'create', productName:'Tea', categoryId:'Drinks', price:75, createCategory:true}]]);
+  assert.equal((await propose('yes', { stockIntent: delivery }, [], pending)).state, pending.state);
+  const mismatch = await send('yes', pending, { transports: { catalog: async () => ({status:200, data: { ...pending.state.preview, createCategory:undefined, duplicate:false }}) } });
+  assert.ok(mismatch.state.uncertain);
+  const saved = await send('Retry same save', mismatch, {retry:true});
+  assert.match(saved.text, /Saved.*category.*Drinks.*Tea/);
+  assert.equal(calls.length, 2);
+});
+
+test('stock interpretation uses recent operator facts and local keys only', async () => {
+  const { propose, calls, send } = chat();
+  const review = await propose('anim na units po', { stockIntent: { ...delivery, itemId:'untrusted' } }, [user('May delivery para sa Mango Tea'), ai('Ilan?')]);
+  assert.deepEqual(calls, [['stock', 'preview', {operation:'add', amount:6, unit:'units', size:'Medium', productName:'Mango Tea', categoryId:'Drinks', itemId:'tea'}]]);
+  assert.equal(review.state.preview.after, 6);
+  await send('cancel', review);
+  assert.equal(calls[1][1], 'cancel');
+  for (const text of ['add 8 Mango Tea', 'add 6 kg Mango Tea', 'add 6 Large Mango Tea', 'remove 6 Mango Tea', 'add -6 Mango Tea', 'add 6', 'do not add 6 Mango Tea']) {
+    assert.ok(!(await propose(text, {stockIntent:delivery})).state.preview, text);
+  }
+  assert.equal(calls.length, 2);
+});
+
+test('a fresh stock request does not inherit numbers or restrictions from unrelated turns', async () => {
+  const { propose, calls } = chat();
+  const past = [user('What if I sold 6 units?'), ai('That depends on the price.')];
+  const review = await propose('Add 6 Mango Tea', { stockIntent: delivery }, past);
+  assert.equal(review.state.preview.after, 6);
+  await propose('Add Mango Tea', { stockIntent: delivery }, [user('We sold 6 yesterday'), ai('Got it.')]);
+  assert.equal(calls.length, 1);
+});
+
+test('no invented prices, categories, product names, ambiguous targets, or multiple actions', async () => {
+  const { propose, calls } = chat([tea, {...tea, _category:'Specials'}]);
+  for (const text of ['Tea 75', 'Tea 70 Drinks', 'Drinks 75', 'Tea in Drinks -75']) {
+    await propose(text, { catalogIntent:create }, [ai('Try Tea under Drinks for 75')], null, {categories:[]});
+  }
+  await propose('Add 6 Mango Tea', {stockIntent:delivery});
+  await propose('Add 6 Mango Tea', {stockIntent:delivery, catalogIntent:create});
+  await propose('Add 6 Mango Tea', {stockIntent:delivery}, [], null, {enabled:false, inventory:[tea]});
+  await propose('add Tea in Drinks 75', {catalogIntent:create}, [], null, {inventoryLoaded:false, categories:[]});
+  assert.deepEqual(calls, []);
+});
+
+test('read-only orders stay local after interpretation, with exact user numbers and fresh follow-ups', async () => {
+  const { propose, calls } = chat();
+  const latest = await propose('Pinakahuling resibo?', {orderIntent:{target:'latest', number:null, brief:true}});
+  assert.match(latest.text, /ABCDEFFF/);
+  assert.doesNotMatch(latest.text, /Cake/);
+  const previous = {orderIntent:{target:'previous',number:null,brief:false}};
+  assert.match((await propose('Ano laman nito?', previous, [], latest)).text, /Cake/);
+  assert.match((await propose('refund it', previous, [], latest)).text, /can’t edit/);
+  const byNumber = {orderIntent:{target:'number',number:'ABCDEFFF',brief:false}};
+  assert.doesNotMatch((await propose('check receipt', byNumber, [ai('ABCDEFFF')])).text, /Cake/);
+  assert.match((await propose('check #abcdefff', byNumber)).text, /Cake/);
+  assert.deepEqual(calls, []);
 });

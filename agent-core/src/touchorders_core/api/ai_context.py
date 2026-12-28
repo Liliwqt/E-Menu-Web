@@ -7,7 +7,7 @@ from statistics import mean, median, pstdev
 from zoneinfo import ZoneInfo
 from collections import Counter
 from itertools import combinations
-from touchorders_core.observability.privacy import safe_label
+from touchorders_core.observability.privacy import safe_input, safe_label
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -21,7 +21,8 @@ def number(value):
 
 
 def metrics(value, fields=("orders", "revenue", "averageOrderValue")):
-    return {k: number((value or {}).get(k)) for k in fields}
+    row = _map(value)
+    return {k: number(row.get(k)) for k in fields}
 
 
 def patterns(daily, hourly, products, inventory, baskets):
@@ -150,36 +151,93 @@ def patterns(daily, hourly, products, inventory, baskets):
     return sorted(out, key=lambda p: -p["confidence"])
 
 
+def _map(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _chat_label(value, limit=120):
+    # Labels can be arbitrary database values. Never stringify a nested record,
+    # truncate an identity into another item, or expose redacted contact details.
+    if not isinstance(value, str) or not 0 < len(value) <= limit or not value.isprintable():
+        return None
+    if re.search(
+        r"@|://|[<>]|\b(?:company|branch|item)-[a-z0-9-]+|[0-9a-f]{32}|\d{10,}"
+        r"|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|^-[\w-]{19}$|^[a-z0-9_-]{28}$",
+        value, re.I,
+    ):
+        return None
+    try:
+        if safe_input(value) == value:
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def _chat_variants(category, label, item, parent):
+    # Only declared sizes. Never invent a count for untracked menu items.
+    sizes = _map(parent.get("sizes"))
+    for size in _map(item.get("sizes")) or {"Medium": 0}:
+        if not _chat_label(size, 80):
+            continue
+        record = sizes.get(size)
+        meta = _map(record)
+        count = meta.get("stock", meta.get("currentStock", record))
+        stock = count if type(count) is int and 0 <= count <= 1_000_000 else None
+        unit = _chat_label(meta.get("unit") or parent.get("unit"))
+        yield dict(category=category, name=label, size=size, unit=unit, stock=stock)
+
+
 def build_context(db, grant, mode, *, now_ms, memory=()):
     base = f"{grant.company}/branches/{grant.branch}"
     # Explicit reads only. Never read a company/root snapshot.
-    summary = db.reference(base + "/analytics/summary").get() or {}
-    product_rows = db.reference(base + "/analytics/products").get() or {}
-    daily_raw = db.reference(base + "/analytics/daily").get() or {}
-    hourly_raw = db.reference(base + "/analytics/hourly").get() or {}
-    categories = db.reference(base + "/categories").get() or {}
+    chat = mode == "opschat"
+    summary = _map(db.reference(base + "/analytics/summary").get())
+    product_rows = _map(db.reference(base + "/analytics/products").get())
+    daily_raw = _map(db.reference(base + "/analytics/daily").get())
+    hourly_raw = _map(db.reference(base + "/analytics/hourly").get())
+    categories = _map(db.reference(base + "/categories").get())
 
     def norm(text):
         return re.sub(r"[ _-]+", " ", str(text).strip().casefold())
 
     active = {}
     inv = []
+    category_names = []
+    sampled = False
     raw_inv = (
-        (db.reference(base + "/inventory").get() or {})
+        _map(db.reference(base + "/inventory").get())
         if grant.plan == "premium"
         else {}
     )
     for category, items in categories.items():
-        for item_id, item in (items or {}).items():
+        if chat and grant.plan == "premium":
+            if not _chat_label(category) or not isinstance(items, dict) or len(category_names) >= 24:
+                sampled = True
+            else:
+                category_names.append(category)  # includes categories with only metadata
+        for item_id, item in _map(items).items():
             if (
                 not isinstance(item, dict)
                 or not item.get("name")
                 or item_id.startswith("_")
             ):
                 continue
-            label = safe_label(item["name"])
+            label = _chat_label(item["name"]) if chat else safe_label(item["name"])
+            if not label:
+                sampled = True
+                continue
             active[item_id] = label
             active[norm(label)] = label
+            if chat:
+                if grant.plan == "premium" and category in category_names:
+                    parent = _map(_map(raw_inv.get(category)).get(item_id))
+                    for row in _chat_variants(category, label, item, parent):
+                        if len(inv) >= 24:
+                            sampled = True
+                            break
+                        inv.append(row)
+                continue
             sizes = ((raw_inv.get(category) or {}).get(item_id) or {}).get("sizes") or {
                 "Medium": {"currentStock": 1}
             }
@@ -210,7 +268,16 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
                     )
     products = []
     for key, p in product_rows.items():
-        label = safe_label(p.get("name") or key)
+        if not isinstance(p, dict):
+            continue
+        # In chat only use a currently listed name, not an analytics ID or a
+        # historical (possibly private) value from a similarly keyed record.
+        if chat:
+            label = active.get(key) or active.get(norm(_chat_label(p.get("name")) or ""))
+            if not label:
+                continue
+        else:
+            label = safe_label(p.get("name") or key)
         if key in active or norm(label) in active:
             products.append(
                 dict(
@@ -218,7 +285,8 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
                 )
             )
     products.sort(key=lambda p: -p["quantitySold"])
-    inv.sort(key=lambda p: p["stock"])
+    if not chat:
+        inv.sort(key=lambda p: p["stock"])
     daily = {}
     for key, value in daily_raw.items():
         if not DATE.fullmatch(key):
@@ -231,8 +299,8 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
     hourly = {
         day: {
             h: metrics(v, ("orders", "revenue"))
-            for h, v in (hours or {}).items()
-            if h.isdigit() and 0 <= int(h) < 24
+            for h, v in _map(hours).items()
+            if re.fullmatch(r"[0-9]{1,2}", h) and int(h) < 24
         }
         for day, hours in hourly_raw.items()
         if day in daily
@@ -259,8 +327,7 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
         )
 
     baskets = []
-    sampled = False
-    if grant.plan == "premium":
+    if grant.plan == "premium" and not chat:
         # Pair detector projects names only; identities, order IDs and payment data are never returned.
         logs = db.reference(base + "/logs").get() or {}
         exclusions = db.reference(base + "/analyticsExclusions").get() or {}
@@ -290,7 +357,7 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
                 baskets.append(basket)
         del logs, ordered
     full = mode in ("deep", "executive")
-    compact = mode in ("live", "realtime")
+    compact = mode in ("live", "realtime", "opschat")
     n = 14 if full else 3 if compact else 7
     context = dict(
         asOf=now.isoformat(),
@@ -318,14 +385,17 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
             k: hourly[k]
             for k in sorted(hourly, reverse=True)[: 7 if full else 1 if compact else 5]
         },
-        detectedPatterns=patterns(daily, hourly, products, inv, baskets),
+        detectedPatterns=patterns(daily, hourly, products, [i for i in inv if i["stock"] is not None], baskets),
         limitations=["No customer views, abandoned-cart or service-time observations."],
         contextTruncated=sampled,
     )
     if grant.plan == "premium":
-        context.update(
-            inventory=inv[: 20 if full else 8 if compact else 15], insights=list(memory)
-        )
+        if chat:
+            context.update(categories=category_names, inventory=inv)
+        else:
+            context.update(
+                inventory=inv[: 20 if full else 8 if compact else 15], insights=list(memory)
+            )
     if full:
         for field, limit in (("weekly", 8), ("monthly", 6)):
             raw = db.reference(base + "/analytics/" + field).get() or {}
@@ -339,7 +409,7 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
         return len(json.dumps(context, ensure_ascii=False))
 
     # Totals are immutable; prune optional rows only, disclose bounded sampling.
-    while size() > 26000:
+    while size() > (12000 if chat else 26000):
         changed = False
         for key in (
             "insights",

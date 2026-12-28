@@ -10,17 +10,17 @@ const reply = (text, state = {}) => ({ text, state });
 
 // Use only the current authorized Orders feed. Never attach a log or a customer's
 // details to the conversation state; repeat lookups recheck the current record.
-export function assistantOrders({ text, state = {}, logs, logsLoaded, enabled, branchLabel, brief }) {
+export function assistantOrders({ text, state = {}, logs, logsLoaded, enabled, branchLabel, brief, intent }) {
   const prior = state.domain === 'orders' && state.branchLabel === branchLabel ? state : null;
   const asking = prior?.asking;
-  const again = prior?.number && followUp.test(text);
+  const again = prior?.number && (intent ? intent.target === 'previous' : followUp.test(text));
   const tokens = text.match(/[a-z0-9-]+/ig) || [];
-  const recent = /\b(last|latest|most recent|pinakabago(?:ng)?)\b/i.test(text);
+  const recent = intent ? intent.target === 'latest' : /\b(last|latest|most recent|pinakabago(?:ng)?)\b/i.test(text);
   const direct = /\b(order|receipt|refund|payment|paid|unpaid|bayad)\b|#/i.test(text) ||
     tokens.some(token => currentId.test(token)) || (prior && (legacyId.test(text) || (mutation.test(text) && /\b(it|that|this)\b/i.test(text))));
-  if (!again && !asking && !direct && !(/\borders\b/i.test(text) && (mutation.test(text) || recent))) return null;
-  const numbers = tokens.filter(n => currentId.test(n) || legacyId.test(n));
-  if (!numbers.length && !asking && !again && !recent && !mutation.test(text) && /\b(order value|order volume|average order|order count|order trends)\b/i.test(text)) return null;
+  if (!intent && !again && !asking && !direct && !(/\borders\b/i.test(text) && (mutation.test(text) || recent))) return null;
+  const numbers = intent ? (intent.target === 'number' ? [intent.number] : []) : tokens.filter(n => currentId.test(n) || legacyId.test(n));
+  if (!intent && !numbers.length && !asking && !again && !recent && !mutation.test(text) && /\b(order value|order volume|average order|order count|order trends)\b/i.test(text)) return null;
   if (!enabled) return reply('Please check individual orders on the Orders page.');
   if (mutation.test(text)) return reply('I can look up an order, but I can’t edit it, take payment or issue a refund. No order was changed.');
   if (/\b(?:branch|location|store|outlet)\b/i.test(text)) return reply(`I can only check ${branchLabel}. Switch branches to look elsewhere.`);

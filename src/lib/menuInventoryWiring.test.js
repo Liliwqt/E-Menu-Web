@@ -19,7 +19,11 @@ test('catalog operations use their audited server route and never write counts i
   for (const [name, action] of Object.entries(actions)) {
     const fn = body(menu, name);
     assert.match(fn, /catalogInventoryOperation\(/);
-    assert.ok(fn.includes("action: '" + action + "'"));
+    if (name === 'addItemToFirebase') {
+      assert.match(fn, /action: createCategory \? 'create_item_with_category' : 'create_item'/);
+    } else {
+      assert.ok(fn.includes("action: '" + action + "'"));
+    }
     assert.doesNotMatch(fn, /menuWrite|fetchWithAppCheck|update\(/);
   }
   for (const name of ['updateInventoryItem', 'initializeMissingInventory']) {

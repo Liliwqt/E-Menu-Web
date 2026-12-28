@@ -89,7 +89,7 @@ function answer(text, context, preview) {
   if (pending?.asking === 'product') return { ...pending, productName: text.replace(/^(?:called|named) /i, '') };
   if (pending?.asking === 'price') return { ...pending, price: amount(text) };
   if (preview.operation === 'create') {
-    const draft = { operation: 'create', productName: preview.productName, categoryId: preview.categoryId, price: preview.after.price };
+    const draft = { operation: 'create', createCategory: preview.createCategory, productName: preview.productName, categoryId: preview.categoryId, price: preview.after.price };
     if (/^(?:in|under|sa) /i.test(text)) return { ...draft, categoryId: text.replace(/^\S+ /, '') };
     if (/^(?:named|called) /i.test(text)) return { ...draft, productName: text.replace(/^\S+ /, '') };
     if (amount(text) != null) return { ...draft, price: amount(text) };
@@ -111,19 +111,55 @@ export function catalogConversation({ text, branchLabel, inventory, categories =
   const draft = command(words) || answer(words, context, preview);
   if (!draft) return null;
   if (unsafe.test(words)) return { text: `Please ask for one menu change at a time in ${branchLabel}.` };
+  return resolveDraft(draft, { branchLabel, inventory, categories, context });
+}
+
+// A suggestion can supply a category only when the user accepted it. Prices
+// and product names must come from the operator, never a generated example.
+export function catalogProposal(hint, { branchLabel, inventory, categories }, turns) {
+  const { operation, product, category, price, available, createCategory } = hint;
+  const users = turns.filter(t => t.role === 'user').map(t => t.text);
+  const mentions = (text, label) => (` ${key(text).replace(/[^\p{L}\p{N}]+/gu, ' ')} `)
+    .includes(` ${key(label).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `);
+  if (!['create', 'price', 'lookup', 'availability'].includes(operation) ||
+      !named(product) || !users.some(text => mentions(text, product)) ||
+      (category !== null && !catalogKey(category)) || typeof createCategory !== 'boolean' ||
+      (createCategory && operation !== 'create') || (operation === 'create' && !category) ||
+      (operation === 'availability' ? typeof available !== 'boolean' : available !== null)) return null;
+  if (category && !users.some(text => mentions(text, category))) {
+    const accepted = turns.some((t, i) => t.role === 'assistant' && mentions(t.text, category) &&
+      turns[i+1]?.role === 'user' && /^(?:yes|okay|ok|sure|sige|oo|opo|go ahead)\b/i.test(turns[i+1].text));
+    if (!accepted && (createCategory || operation === 'create' ||
+        menuItems(inventory).filter(row => same(row.productName, product)).length !== 1)) return null;
+  }
+  if (operation === 'create' || operation === 'price') {
+    if (!catalogPrice(price)) return null;
+    const prices = users.map(text => text.match(/(?<![\d.,+\-−])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\d|[.,]\d)/g)).filter(Boolean).at(-1);
+    if (prices?.length !== 1 || amount(prices[0]) !== price) return null;
+  } else if (price !== null) return null;
+  return resolveDraft({ operation, productName: product, categoryId: category, price, available, createCategory },
+    { branchLabel, inventory, categories, structured: true });
+}
+
+function resolveDraft(draft, { branchLabel, inventory, categories, context, structured }) {
   const { operation, available, price } = draft;
   const ask = (asking, text, choices) => ({ text, choices: choices?.slice(0, 8), context: { branchLabel,
     categoryId: draft.categoryId, itemId: draft.itemId, productName: draft.productName, pending: { ...draft, asking } } });
   let target;
   if (operation === 'create') {
     const options = unique((categories ?? []).filter(catalogKey));
-    if (!options.length) return { text: 'Add a category in Menu first, then I can create a product there.' };
-    if (!named(draft.productName) || /\b(?:at|for|in|under|to|from|available|unavailable|price)\b|[₱$]/i.test(draft.productName)) {
+    if (!named(draft.productName) || !structured && /\b(?:at|for|in|under|to|from|available|unavailable|price)\b|[₱$]/i.test(draft.productName)) {
       return ask('product', 'What should I call the new product? Please give just its name.');
     }
     const matches = options.filter(name => draft.categoryId && same(name, draft.categoryId));
-    if (matches.length !== 1) return ask('category', `Which existing category should ${draft.productName} go in?`, options);
-    draft.categoryId = matches[0];
+    if (draft.createCategory || (!structured && !options.length)) {
+      if (matches.length) return { text: 'That category already exists. Please choose the existing category.' };
+      if (!catalogKey(draft.categoryId)) return ask('category', `What category should I create for ${draft.productName}?`);
+      draft.createCategory = true;
+    } else {
+      if (matches.length !== 1) return ask('category', `Which existing category should ${draft.productName} go in?`, options);
+      draft.categoryId = matches[0];
+    }
     if (menuItems(inventory).some(row => row.categoryId === draft.categoryId && same(row.productName, draft.productName))) {
       return { text: `${draft.productName} already exists in ${draft.categoryId}. What would you like to change?` };
     }
@@ -131,7 +167,7 @@ export function catalogConversation({ text, branchLabel, inventory, categories =
   } else {
     const products = menuItems(inventory);
     const pronoun = /^(?:it|its|that|this|ito|iyan|niya|siya|kini)$/i.test(draft.productName);
-    if (pronoun) Object.assign(draft, { productName: context?.productName, categoryId: context?.categoryId, itemId: context?.itemId });
+    if (!structured && pronoun) Object.assign(draft, { productName: context?.productName, categoryId: context?.categoryId, itemId: context?.itemId });
     const matches = products.filter(row => draft.productName && same(row.productName, draft.productName));
     if (draft.itemId && !matches.some(row => row.itemId === draft.itemId && row.categoryId === draft.categoryId)) {
       return { text: 'That menu item changed. Please ask again using the current product name.' };
@@ -150,6 +186,7 @@ export function catalogConversation({ text, branchLabel, inventory, categories =
     Object.assign(draft, target);
   }
   const request = { ...target, operation };
+  if (draft.createCategory) request.createCategory = true;
   if (operation === 'create' || operation === 'price') {
     if (!catalogPrice(price)) return ask('price', `What base price should I use for ${target.productName}? Enter ₱0 to ₱1,000,000 with up to two decimal places.`);
     request.price = price;

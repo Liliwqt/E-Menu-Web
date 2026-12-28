@@ -1,3 +1,5 @@
+import { catalogProposal } from './catalogConversation.js';
+import { stockProposal } from './stockConversation.js';
 import { assistantCatalog } from './assistantCatalog.js';
 import { assistantOrders } from './assistantOrders.js';
 import { assistantStock } from './assistantStock.js';
@@ -18,9 +20,6 @@ function preferencesFor(text, preferences) {
   if (/^(?:reset (?:my )?preferences|forget my name|detailed (?:answers|replies))[.!]*$/i.test(text)) {
     const revised = /^forget/i.test(text) ? { brief: preferences.brief } : /^detailed/i.test(text) ? { name: preferences.name } : {};
     return { text: 'Done. This only affects our chat, not your account.', preferences: revised };
-  }
-  if (/^(?:hi|hey|hello|kumusta|good (?:morning|afternoon|evening))[!.?]*$/i.test(text) && preferences.name) {
-    return { text: `Hi, ${preferences.name}! What can I help you with?` };
   }
   return null;
 }
@@ -65,10 +64,9 @@ export async function assistantConversation({ text, state = {}, preferences = {}
       plan = { ...plan, rest: plan.rest.slice(1) };
       state = { domain: state.domain, context: state.context };
     } else {
-      const order = assistantOrders({ ...options, text, state, brief: preferences.brief });
-      if (order) return order;
+      if (state.asking) return assistantOrders({ ...options, text, state, brief: preferences.brief });
       const steps = text.split(/\s*(?:,\s*)?\b(?:and\s+)?then\b\s*/i);
-      if (steps.length > 1 && !/\b(?:if|sales|profit|would|forecast|compare|why|should)\b/i.test(text)) {
+      if (options.enabled && steps.length > 1 && /^(?:add|create|remove|set|change|make|restock|adjust|mark)\b/i.test(text) && !/\b(?:if|sales|profit|would|forecast|compare|why|should)\b/i.test(text)) {
         if (steps.length > 3 || steps.some(s => !s.trim() || /^(?:yes|confirm|retry|cancel|no|next|sige|go ahead)\b/i.test(s))) {
           return reply('Give me up to three menu or stock changes separated by “then”. Confirm each one after its preview.');
         }
@@ -77,11 +75,12 @@ export async function assistantConversation({ text, state = {}, preferences = {}
       }
     }
   }
+  if (!plan && !awaitingReply(state) && !locked) return null;
   const turn = { ...options, text, state };
   // The module that issued a preview owns every reply to it, including retries.
   // An unfinished question also stays local, even if the answer isn't understood.
-  const result = locked || state.context?.pending || options.hint
-    ? await operation(turn, options.hint ? 'stock' : state.domain)
+  const result = locked || state.context?.pending
+    ? await operation(turn, state.domain)
     : await operation(turn, 'catalog') ?? await operation(turn, 'stock');
   if (!result) {
     if (awaitingReply(state)) return reply('I didn’t catch that. Please answer the last question or choose Cancel.', state);
@@ -94,4 +93,31 @@ export async function assistantConversation({ text, state = {}, preferences = {}
   if (!result.saved) return reply(`${prefix}${result.text} I stopped the sequence.`);
   if (!plan.rest.length) return reply(`${prefix}${result.text} That’s the last step.`, result.state);
   return reply(`${prefix}${result.text}\nNext: “${plan.rest[0]}”. Ready to review it?`, { ...result.state, plan, next: true, choices: ['Next step'] });
+}
+
+// This entry point can request a lookup or a preview, never a save. In
+// particular, “yes” to an AI clarification is not a confirmation token.
+export async function assistantProposal(request, result, conversation = []) {
+  const { state = {}, text, enabled, inventoryLoaded, preferences } = request;
+  const { stockIntent, catalogIntent, orderIntent } = result;
+  const count = [stockIntent, catalogIntent, orderIntent].filter(Boolean).length;
+  if (!count) return null;
+  if (awaitingReply(state) || state.uncertain) return reply('Please finish the current request first.', state);
+  if (!enabled || count !== 1) return reply('I can’t verify that request. Nothing was changed.');
+  const turns = [...conversation.slice(-10), { role: 'user', text }];
+  if (orderIntent) {
+    const { target, number, brief } = orderIntent;
+    if (!['latest', 'number', 'previous'].includes(target) || (target === 'number' &&
+        (typeof number !== 'string' || !turns.some(t => t.role === 'user' &&
+          t.text.toUpperCase().match(/[A-Z0-9-]+/g)?.includes(number.toUpperCase()))))) {
+      return reply('Which order number should I check?');
+    }
+    return assistantOrders({ ...request, intent: orderIntent, brief: preferences?.brief || brief });
+  }
+  if (!inventoryLoaded) return reply('The menu is still loading. Please try again in a moment.');
+  const proposal = catalogIntent ? catalogProposal(catalogIntent, request, turns) : stockProposal(stockIntent, request, turns);
+  if (!proposal) return reply(catalogIntent
+    ? 'I couldn’t verify the menu details. Please include the exact name, category and any price in one message.'
+    : 'I couldn’t verify the stock details. Please include the item, size and exact quantity in one message.');
+  return operation({ ...request, proposal, state: {}, retry: false }, catalogIntent ? 'catalog' : 'stock');
 }
