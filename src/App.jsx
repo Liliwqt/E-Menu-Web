@@ -43,6 +43,7 @@ function lazyPage(load) {
   ));
 }
 
+const AdminPage = lazyPage(() => import('./pages/AdminPage'));
 const DashboardPage = lazyPage(() => import('./pages/DashboardPage'));
 const AnalyticsPage = lazyPage(() => import('./pages/AnalyticsPage'));
 const InventoryPage = lazyPage(() => import('./pages/InventoryPage'));
@@ -218,6 +219,7 @@ export default function App() {
   return (
     <Routes>
         <Route path="/" element={<LoginPage />} />
+        <Route path="/admin" element={<Suspense fallback={<ContentSkeleton />}><AdminPage /></Suspense>} />
         <Route path="/about" element={<PublicPage />} />
         <Route path="/pricing" element={<PublicPage />} />
         <Route path="/contact" element={<PublicPage />} />

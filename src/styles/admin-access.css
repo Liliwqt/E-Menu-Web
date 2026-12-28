@@ -1,0 +1,21 @@
+.admin-access {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-5);
+}
+.admin-access section, .admin-access form {
+  display: grid;
+  gap: var(--sp-4);
+  overflow-wrap: anywhere;
+}
+.admin-access section { width: min(100%, 26rem); }
+.admin-access h1 { font-size: 1.5rem; }
+.admin-access input { margin-top: var(--sp-2); width: 100%; }
+.admin-access footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}

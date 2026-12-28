@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from touchorders_core import __version__
 from touchorders_core.api.auth import IdentityVerifier
+from touchorders_core.api.routes.admin import router as admin_router
 from touchorders_core.api.routes.ai import router as ai_router
 from touchorders_core.api.routes.orders import router as orders_router
 from touchorders_core.api.routes.stock import router as stock_router
@@ -57,6 +58,7 @@ def create_app(
     catalog_inventory_service=None,
     payment_service=None,
     lifecycle_service=None,
+    subscriber_admin=None,
 ) -> FastAPI:
     """Create the BFF application.
 
@@ -129,6 +131,7 @@ def create_app(
     app.state.stock_service = stock_service
     app.state.catalog_inventory_service = catalog_inventory_service
     app.state.lifecycle_service = lifecycle_service
+    app.state.subscriber_admin = subscriber_admin
     app.state.payment_service = payment_service
     app.state.payment_sweeper_task = None
     app.state.insight_sweeper_task = None
@@ -180,6 +183,7 @@ def create_app(
         # FastAPI's default detail can include the entire submitted order or account data.
         return JSONResponse(status_code=422, content={"detail": "Invalid request fields"})
 
+    app.include_router(admin_router)
     app.include_router(ai_router)
     app.include_router(orders_router)
     app.include_router(stock_router)

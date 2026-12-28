@@ -228,12 +228,17 @@ def test_other_branch_and_shared_account_survive(fixture):
 def test_export_permissions_secret_exclusion_and_expiry(fixture):
     db, now, api = fixture
     db.data[C]['branches'][B]['categories']['Drinks']['coffee']['secretToken'] = 'secret'
+    db.data['lifecycleAudit'] = {C: {B: {'extension': {'action': 'admin_extendTrial',
+                                                      'actorUid': 'operator-uid', 'reasonHash': 'redacted'}}}}
     api.close('owner', C)
     result = api.export('owner', C)
     data = api.download('owner', result['exportId'])
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         assert 'manifest.json' in archive.namelist()
-        assert 'secretToken' not in archive.read('business.json').decode()
+        content = archive.read('business.json').decode()
+        assert 'secretToken' not in content
+        assert 'admin_extendTrial' in content and 'operator-uid' not in content and 'reasonHash' not in content
+        assert db.data['lifecycleAudit'][C][B]['extension']['actorUid'] == 'operator-uid'
         assert any(n.endswith('.csv') for n in archive.namelist())
     with pytest.raises(HTTPException): api.export('manager', C)
     with pytest.raises(HTTPException): api.download('manager', result['exportId'])

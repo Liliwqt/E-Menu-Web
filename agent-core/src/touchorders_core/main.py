@@ -74,9 +74,13 @@ def build_app(settings: Settings | None = None):
     catalog_inventory_service = None
     payment_service = None
     lifecycle_service = None
+    subscriber_admin = None
     if verifier and os.environ.get("FIREBASE_DATABASE_URL"):
         from firebase_admin import db
         from firebase_admin import auth
+        from touchorders_core.api.subscriber_admin import SubscriberAdmin
+        subscriber_admin = SubscriberAdmin(db, os.getenv('PLATFORM_ADMIN_UID', ''),
+                                           os.getenv('ADMIN_AI_PHP_PER_REQUEST', ''))
         from touchorders_core.api.lifecycle import LifecycleService
         from touchorders_core.api.lifecycle_storage import configured_adapters
         mailer, objects, auth = configured_adapters(db)
@@ -101,7 +105,7 @@ def build_app(settings: Settings | None = None):
     return create_app(settings, gateway=gateway, identity_verifier=verifier,
                       entitlement_service=entitlement_service, order_service=order_service, stock_service=stock_service,
                       catalog_inventory_service=catalog_inventory_service, payment_service=payment_service,
-                      lifecycle_service=lifecycle_service)
+                      lifecycle_service=lifecycle_service, subscriber_admin=subscriber_admin)
 
 
 app = build_app()

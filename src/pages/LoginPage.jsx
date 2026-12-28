@@ -27,7 +27,7 @@ import '../styles/login.css';
  * did none of those.
  */
 
-export default function LoginPage() {
+export default function LoginPage({ redirectAfterLogin = true }) {
   const navigate = useNavigate();
   const {
     login, register, loginWithGoogle, isAuthenticated, loading, error, user,
@@ -55,14 +55,14 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated || !user?.email || !workspaceLoaded) return;
+    if (!redirectAfterLogin || !isAuthenticated || !user?.email || !workspaceLoaded) return;
     const branchId = getUserBranch(workspace);
     if (!branchId) {
       navigate('/setup', { replace: true });
       return;
     }
     navigate(`/home/${branchId}`, { replace: true });
-  }, [isAuthenticated, user, workspace, workspaceLoaded, navigate]);
+  }, [isAuthenticated, user, workspace, workspaceLoaded, navigate, redirectAfterLogin]);
 
   async function handleSubmit(e) {
     e.preventDefault();

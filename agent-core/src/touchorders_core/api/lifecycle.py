@@ -416,6 +416,14 @@ class LifecycleService:
             path = f"{company}/branches/{b}"
             value = {key: self.db.reference(f"{path}/{key}").get() for key in EXPORT_BRANCH_FIELDS}
             value.update({key: self.db.reference(f"{key}/{company}/{b}").get() for key in EXPORT_SCOPED_FIELDS})
+            # Owners can export the subscription change, not the platform identity or internal notes.
+            audit = value.get('lifecycleAudit')
+            if not isinstance(audit, dict):
+                audit = value['lifecycleAudit'] = {}
+            for event in audit.values():
+                if isinstance(event, dict) and event.get('action') in ('admin_payment', 'admin_extendTrial'):
+                    event['actorUid'] = 'platform'
+                    event.pop('reasonHash', None)
             data["branches"][b] = value
         # A strict denylist is applied even within allowlisted datasets.
         forbidden = {"password", "pin", "pinHash", "token", "secret", "privateKey", "webhookSecret", "clientKey",
