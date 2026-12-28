@@ -1,20 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Sparkles, SendHorizonal, X, Sunrise, SearchCheck, FlaskConical, Radio } from 'lucide-react';
+import { Sparkles, SendHorizonal, X, Sunrise, SearchCheck, FlaskConical, Radio, Mic } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useBranchData } from '../../context/BranchDataContext';
 import { branchLabel as branchNameFor } from '../../lib/branchLabel';
-import { generateAIAnalysis } from '../../lib/aiAnalystService';
+import { generateAIAnalysis, assistantTransport } from '../../lib/aiAnalystService';
+import { assistantConversation, awaitingReply } from '../../lib/assistantConversation';
+import AssistantVoice from './AssistantVoice';
 import { useSubscription } from '../../context/SubscriptionContext';
 import { canUseAiMode } from '../../lib/planFeatures';
 import '../../styles/ai.css';
-
-/**
- * Executive AI Business Analyst.
- * One conversational surface for: work chat (opschat), shift briefing,
- * revenue-leak detection and what-if decision simulation — all V1 AI modes,
- * unified.
- */
 
 let msgId = 0;
 const nextId = () => `m${msgId += 1}`;
@@ -101,8 +96,14 @@ const MAX_CONTEXT_TURNS = 10;
 
 export default function AIAnalystDrawer({ open, onClose, initialAction = null }) {
   const { nickname, user, workspace } = useAuth();
-  const { branchId, aiAnalyticsData, hasOrders } = useBranchData();
+  const { branchId, aiAnalyticsData, hasOrders, inventory, inventoryLoaded, categories, logs, logsLoaded } = useBranchData();
   const { billing } = useSubscription();
+  const operationsEnabled = billing?.plan === 'premium';
+  const [dialog, setDialog] = useState({});
+  const [preferences, setPreferences] = useState({});
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const pending = awaitingReply(dialog);
+  const confirmLabel = dialog.domain === 'catalog' ? 'Confirm menu change' : 'Confirm stock change';
   const [inputMode, setInputMode] = useState('opschat');
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -119,7 +120,9 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
         id: nextId(),
         role: 'ai',
         localOnly: true,
-        text: `${timeOfDayLabel()}, ${managerNickname}. I'm your business analyst for ${branchLabel}. Ask me anything about sales, inventory, staffing or menu performance — or run one of the tools below.`,
+        text: `${timeOfDayLabel()}, ${managerNickname}. ${operationsEnabled
+          ? 'I can update your menu and stock, look up orders or explain sales. Try “Create a product”. I’ll ask before each change.'
+          : 'What would you like to know about your sales or products?'}`,
       }]);
       setTimeout(() => inputRef.current?.focus(), 250);
     }
@@ -127,7 +130,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
 
   // Auto-run a module action when opened from an AI suite card.
   useEffect(() => {
-    if (open && initialAction?.mode && hasOrders) {
+    if (open && initialAction?.mode && hasOrders && !pending) {
       runMode(initialAction.mode, {
         userText: initialAction.userText,
         scenario: initialAction.scenario || initialAction.userText,
@@ -136,11 +139,19 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
   }, [open, initialAction]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, busy]);
+    const log = bodyRef.current;
+    if (!log) return;
+    const showLatest = () => { log.scrollTop = log.scrollHeight; };
+    showLatest();
+    // Local voices can appear after the panel opens and wrap the controls onto another line.
+    if (!voiceOpen || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(showLatest);
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [messages, busy, open, voiceOpen]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) { setVoiceOpen(false); return undefined; }
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -149,22 +160,39 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
   function reportContext(extra = {}) {
     return {
       asOfLabel: new Date().toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' }),
-      managerNickname,
+      managerNickname: preferences.name || managerNickname,
       branchLabel,
       timeOfDayLabel: timeOfDayLabel(),
       ...extra,
     };
   }
 
-  async function runMode(mode, { userText, scenario } = {}) {
+  async function runMode(mode, { userText, scenario, retry = false } = {}) {
     if (pendingRef.current || busy || !canUseAiMode(billing, mode)) return;
     pendingRef.current = true;
+    setVoiceOpen(false);
 
-    if (userText) {
-      setMessages((prev) => [...prev, { id: nextId(), role: 'user', text: userText }]);
-    }
+    const turn = { id: nextId(), role: 'user', text: userText, localOnly: true };
+    if (userText) setMessages(prev => [...prev, turn]);
     setBusy(true);
+    function replyLocal({ text, state = {}, preferences: revised }) {
+      if (revised) setPreferences(revised);
+      setDialog(state);
+      const reply = { id: nextId(), role: 'ai', text, localOnly: true };
+      setMessages(prev => [...prev, reply].slice(-12));
+    }
     try {
+      const request = {
+        text: userText, inventory, inventoryLoaded, categories, logs, logsLoaded, branchLabel,
+        state: dialog, preferences, retry, enabled: operationsEnabled,
+        transports: { stock: assistantTransport(branchId, 'stock'), catalog: assistantTransport(branchId, 'catalog') },
+      };
+      if (mode === 'opschat') {
+        const local = await assistantConversation(request);
+        if (local) return replyLocal(local);
+      }
+      setDialog({});
+      if (!hasOrders) return replyLocal({ text: 'Sales analysis needs a first order. I can still help with stock and the menu.' });
       // Chat modes carry recent turns so follow-ups resolve in context; one-click reports don't.
       const isChat = mode === 'opschat' || mode === 'simulation';
       const conversation = isChat
@@ -178,12 +206,17 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
       // Question-specific modes (chat/simulation) are always fresh; the fixed one-click modes
       // (live/briefing/leak) are cache-first — the service cooldown guards repeat clicks.
       const result = await generateAIAnalysis(payload, branchId, isChat, mode);
+      if (mode === 'opschat' && result.stockIntent) {
+        return replyLocal(await assistantConversation({ ...request, state: {}, hint: result.stockIntent }));
+      }
       const text = result.answer
         || result.summary
         || result.greeting
         || (result.insight?.message)
         || '';
-      setMessages((prev) => [...prev, { id: nextId(), role: 'ai', text, data: result }].slice(-12));
+      // Never forward personalized briefing greetings or one-click reports into chat.
+      const reply = { id: nextId(), role: 'ai', text, data: result, localOnly: !isChat };
+      setMessages(prev => [...prev.map(m => isChat && m.id === turn.id ? { ...m, localOnly: false } : m), reply].slice(-12));
     } catch (err) {
       // The service already worked out what went wrong — aiFailure.js maps a transport
       // error, a 402, a 429 and a 5xx to distinct, accurate sentences. Swallowing that
@@ -196,6 +229,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
       setMessages((prev) => [...prev, {
         id: nextId(),
         role: 'ai',
+        localOnly: true,
         // A missing key is the one case worth naming outright, because no amount of
         // retrying fixes it. Everything else keeps the reason the service gave.
         text: /api key/i.test(message)
@@ -208,11 +242,10 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
     }
   }
 
-  function send() {
-    const text = input.trim();
+  function send(text = input.trim(), retry = false) {
     if (!text || busy) return;
     setInput('');
-    runMode(inputMode, { userText: text, scenario: text });
+    runMode(inputMode, { userText: text, scenario: text, retry });
     setInputMode('opschat');
   }
 
@@ -221,34 +254,53 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
   return createPortal(
     <>
       <div className="ai-drawer__scrim" onClick={onClose} />
-      <aside className="ai-drawer" role="dialog" aria-modal="true" aria-label="AI Business Analyst">
+      <aside className="ai-drawer" role="dialog" aria-modal="true" aria-label="E-Menu AI Assistant">
         <header className="ai-drawer__head">
           <div className="ai-drawer__title">
             <div className="shell__brandMark" style={{ width: 34, height: 34, borderRadius: 10 }}>
               <Sparkles size={17} />
             </div>
             <div>
-              <div style={{ fontWeight: 700, fontFamily: 'var(--font-display)', fontSize: '0.98rem' }}>AI Business Analyst</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-3)', fontWeight: 600 }}>{branchLabel} · live data</div>
+              <div style={{ fontWeight: 700, fontFamily: 'var(--font-display)', fontSize: '0.98rem' }}>E-Menu AI Assistant</div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-3)', fontWeight: 600 }}>{branchLabel}</div>
             </div>
           </div>
-          <button className="btn btn--ghost btn--icon btn--sm" onClick={onClose} aria-label="Close analyst">
+          <button className="btn btn--ghost btn--icon btn--sm" onClick={onClose} aria-label="Close assistant">
             <X size={18} />
           </button>
         </header>
 
-        <div className="ai-drawer__body" ref={bodyRef}>
+        <div className="ai-drawer__body" role="log" aria-label="Conversation" ref={bodyRef}>
           {messages.map((m) => <AiMessage key={m.id} msg={m} />)}
+          {!busy && (pending || dialog.choices?.length > 0) && (
+            <div className="ai-stock-actions">
+              {dialog.uncertain ? (
+                <button className="btn btn--primary" onClick={() => send('Retry same save', true)}>Retry same save</button>
+              ) : <>
+                {dialog.preview ? (
+                  <button className="btn btn--primary" disabled={!!input.trim()} onClick={() => send(confirmLabel)}>{confirmLabel}</button>
+                ) : dialog.choices?.map(choice => (
+                  <button className="btn btn--outline" key={choice} disabled={!!input.trim()} onClick={() => send(choice)}>{choice}</button>
+                ))}
+                <button className="btn btn--ghost" onClick={() => send('Cancel')}>Cancel</button>
+              </>}
+            </div>
+          )}
           {busy && (
             <div className="ai-msg ai-msg--ai">
-              <div className="ai-msg__bubble ai-typing" aria-label="Analyst is thinking">
+              <div className="ai-msg__bubble ai-typing" aria-label="Assistant is thinking">
                 <span /><span /><span />
               </div>
             </div>
           )}
         </div>
 
-        <div className="ai-drawer__tools">
+        {voiceOpen && !busy && <AssistantVoice
+          disabled={!!input || !!dialog.uncertain}
+          reply={messages.at(-1)?.role === 'ai' ? messages.at(-1).text : ''}
+          onDraft={draft => { setInput(draft); setVoiceOpen(false); inputRef.current?.focus(); }}
+        />}
+        {hasOrders && !pending && !voiceOpen && <div className="ai-drawer__tools">
           <button
             className="ai-tool"
             disabled={busy || !hasOrders || !canUseAiMode(billing, 'live')}
@@ -281,20 +333,29 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
           >
             <FlaskConical size={13} /> What-if simulator
           </button>
-        </div>
+        </div>}
 
         <div className="ai-drawer__input">
+          <button className="btn btn--ghost btn--icon" aria-label="Voice options" aria-expanded={voiceOpen}
+            disabled={busy || (!hasOrders && !operationsEnabled)} onClick={() => setVoiceOpen(value => !value)}>
+            <Mic size={18} />
+          </button>
           <input
             ref={inputRef}
             className="input"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-            placeholder={hasOrders ? 'Ask about sales, staffing, inventory…' : 'AI unlocks after the first order'}
-            disabled={busy || !hasOrders}
-            aria-label="Message the AI analyst"
+            onChange={(e) => {
+              setVoiceOpen(false);
+              setInput(e.target.value);
+              if (!e.target.value.trim()) setInputMode('opschat');
+            }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+            placeholder={dialog.preview ? 'Confirm, cancel or correct…' : operationsEnabled ? 'Ask or request a change…' : hasOrders ? 'Ask about sales or products…' : 'Analysis needs a first order'}
+            maxLength={2000}
+            disabled={busy || !!dialog.uncertain || (!hasOrders && !operationsEnabled)}
+            aria-label="Message the AI assistant"
           />
-          <button className="btn btn--primary btn--icon" onClick={send} disabled={busy || !input.trim()} aria-label="Send">
+          <button className="btn btn--primary btn--icon" onClick={() => send()} disabled={busy || !!dialog.uncertain || !input.trim()} aria-label="Send">
             <SendHorizonal size={17} />
           </button>
         </div>

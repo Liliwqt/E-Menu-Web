@@ -22,9 +22,9 @@ test('Hosting blocks framing, base changes, plugins and unnecessary browser perm
   assert.equal(all['x-frame-options'], 'DENY');
   assert.equal(all['x-content-type-options'], 'nosniff');
   assert.equal(all['referrer-policy'], 'strict-origin-when-cross-origin');
-  for (const api of ['camera', 'microphone', 'geolocation']) {
-    assert.ok(all['permissions-policy'].split(',').map(v => v.trim()).includes(`${api}=()`));
-  }
+  // Dictation is opt-in and may not delegate microphone access to another origin.
+  assert.deepEqual(all['permissions-policy'].split(',').map(v => v.trim()).sort(),
+    ['camera=()', 'geolocation=()', 'microphone=(self)']);
   assert.equal(all['cache-control'], 'no-cache');
   assert.match(headers('/assets/**')['cache-control'], /immutable/);
   assert.ok(hosting.predeploy.includes('npm run check:public-release'));

@@ -159,6 +159,21 @@ test('scoped access and enrollment rules (loopback only)', {
     await assert.rejects(get(ref(owner, `${otherBranch}/paymentReservations`)), denied);
   });
 
+  await t.test('assistant previews and adjustment receipts are private even to branch owners', async t => {
+    await reset();
+    await request(`billingEntitlements/${companyId}/${branchId}/plan`, 'PUT', JSON.stringify('premium'));
+    for (const uid of [ownerUid, managerUid, staffUid, deviceUid]) {
+      const db = newClient(t, uid);
+      for (const path of [`${branch}/assistantStockPreviews/${uid}`, `${branch}/stockAdjustments/receipt`,
+        `${branch}/assistantCatalogPreviews/${uid}`, `${branch}/assistantCatalogReceipts/receipt`]) {
+        await request(path, 'PUT', { adjustmentId: 'server-only' });
+        await assert.rejects(get(ref(db, path)), denied);
+        await assert.rejects(set(ref(db, path), { adjustmentId: 'client' }), denied);
+        assert.deepEqual(await request(path), { adjustmentId: 'server-only' });
+      }
+    }
+  });
+
   await t.test('stock and catalog structure are server-owned; staff availability still works', async t => {
     await reset();
     const before = await request(branch + '/inventory');

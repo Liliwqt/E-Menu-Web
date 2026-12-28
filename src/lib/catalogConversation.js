@@ -1,0 +1,159 @@
+// A single local menu operation. Never infer a product from part of its name,
+// a stock size, or the latest price/availability copied into the browser.
+const key = text => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+const same = (left, right) => key(left) === key(right);
+const unique = values => [...new Set(values)];
+const named = value => typeof value === 'string' && value.length > 0 && value.length <= 120 &&
+  value === value.trim() && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value);
+const catalogKey = value => named(value) && !/[.#$[\]/]/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
+export const catalogItemKey = value => catalogKey(value) && !value.startsWith('_');
+export const catalogPrice = value => typeof value === 'number' && value >= 0 && value <= 1_000_000 && Number(value.toFixed(2)) === value;
+const analysis = /\b(?:sales?|revenue|profit|forecast|suggest|recommend|if|should|would|orders?|customers?|how (?:do|can|to|many)|compare|average|total|yesterday|today|week|month|stock|inventory|left|remaining|ilang?|pila pa|benta|halin|kung|dapat)\b/i;
+const unsafe = /\b(?:and|or|then|both|each|lahat|at saka|din|ug usab|also|next|branch(?:es)?|location|outlet|store|no|never|not|don['’]?t|stop|cancel|confirm|yes|hindi|huwag|wag|ayaw|dili)\b|[;&+]|,(?!\d)/i;
+const otherCommand = /^(?:(?:we|i) (?:just )?)?(?:add|set|make|put|remove|restock|received|got|deduct|subtract|increase|update|change|check|show|what|why|how|who|where|when|is|are|can|did|do|please|thank you|thanks|hi|hello|help|dagdag(?:an)?|bawas(?:an|i)?|dugang(?:i)?|niabot|salamat)\b/i;
+const correction = /^(?:(?:actually|i meant|i mean|instead|pala|diay)[, ]+)?(?:make that[, ]+)?/i;
+
+function amount(text) {
+  const match = /^(?:₱|PHP)?\s*((?:\d{1,7}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{1,2})?)(?: pesos?)?$/i.exec(text);
+  const value = match ? Number(match[1].replaceAll(',', '')) : null;
+  return catalogPrice(value) ? value : null;
+}
+
+function menuItems(inventory) {
+  // A product may appear once per size. Its identity is the category and item ID.
+  const items = new Map();
+  for (const row of Object.values(inventory ?? {})) {
+    if (!row) continue;
+    const { _category: categoryId, _itemId: itemId, productName } = row;
+    if (catalogKey(categoryId) && catalogItemKey(itemId) && named(productName)) {
+      items.set(JSON.stringify([categoryId, itemId]), { categoryId, itemId, productName });
+    }
+  }
+  return [...items.values()];
+}
+
+function createDraft(text) {
+  // Require an explicit menu/product cue. "Add 5 more" belongs to stock.
+  const explicit = /^(?:create|add|make|gumawa ng|magdagdag ng|himo og|pagdugang og) (?:(?:a|an|the) )?(?:(?:new|bagong|bag-ong) )?(?:product|item|menu item|produkto)\b/i;
+  const menu = / (?:to (?:the |our |my )?menu|sa menu)\b/i;
+  const add = /^(?:add|idagdag ang|i-add ang|dugangi ang|pagdugang og) /i;
+  if (!explicit.test(text) && !(add.test(text) && menu.test(text))) return null;
+  let rest = text.replace(explicit, '').replace(add, '').replace(menu, '').trim().replace(/^(?:called|named|na) /i, '');
+  const draft = { operation: 'create' };
+  // The two optional qualifiers can occur in either order.
+  const price = /(?:^| )(?:for|at|priced at|sa halagang|price) ((?:₱|PHP)?\s*\d[\d.,]*(?: pesos?)?)(?= |$)/i.exec(rest);
+  if (price) {
+    draft.price = amount(price[1]);
+    rest = rest.replace(price[0], '').trim();
+  }
+  const category = /(?:^| )(?:under|in|sa) (?:(?:the )?category )?(.+)$/i.exec(rest);
+  if (category) {
+    draft.categoryId = category[1];
+    rest = rest.replace(category[0], '').trim();
+  }
+  draft.productName = rest;
+  return draft;
+}
+
+function command(text) {
+  const create = createDraft(text);
+  if (create) return create;
+  let match = /^(?:how much is|what['’]s (?:the )?price of|what is (?:the )?price of|check (?:the )?price of|magkano(?: po)? (?:ang|yung)(?: presyo ng)?|pila (?:ang )?presyo (?:sa|ng)) (.+)$/i.exec(text)
+    ?? /^is (.+) (?:available|unavailable|sold out)$/i.exec(text)
+    ?? /^how much does (.+) cost$/i.exec(text);
+  if (match) return { operation: 'lookup', productName: match[1] };
+
+  match = /^(?:make|mark|set) (.+?) (?:as )?(available|unavailable|sold out)$/i.exec(text);
+  const local = /^(?:gawing|gawin(?: mong)?|himua(?: nga)?) (available|unavailable|sold out) (?:ang )?(.+)$/i.exec(text);
+  if (match || local) return { operation: 'availability', productName: match?.[1] ?? local[2], available: /^available$/i.test(match?.[2] ?? local[1]) };
+
+  match = /^(?:gawing|gawin(?: mong)?|himua(?: nga)?) (.+?) (?:ang )?presyo (?:ng|sa) (.+)$/i.exec(text);
+  if (match) return { operation: 'price', productName: match[2], price: amount(match[1]) };
+  const verb = /^(?:change|set|update|adjust|baguhin|palitan|usba) /i;
+  if (!verb.test(text) || !/\b(?:price|presyo)\b/i.test(text)) return null;
+  const body = text.replace(verb, '').replace(/^(?:the|ang) /i, '');
+  const tail = / (?:to|at|sa|ng|og|ug) ((?:₱|PHP)?\s*[-+\d.].*)$/i.exec(body);
+  const subject = tail ? body.slice(0, tail.index) : body;
+  const product = /^(?:base )?(?:price|presyo)(?: (?:of|for|ng|sa) (.+))?$/i.exec(subject)
+    ?? /^(.+?)(?:['’]s)? (?:base )?price$/i.exec(subject);
+  return product && { operation: 'price', productName: product[1], price: amount(tail?.[1]) };
+}
+
+// Rebuild a draft from specific fields, never forwarding IDs or balances from
+// an old preview as a new create request. A saved receipt is not a draft.
+function answer(text, context, preview) {
+  const pending = context?.pending;
+  if (preview?.operation === 'price' || preview?.operation === 'create') text = text.replace(/^make it (?=₱|PHP|\d)/i, '');
+  if ((!pending && !preview) || otherCommand.test(text) || unsafe.test(text)) return null;
+  if (pending?.asking === 'category') return { ...pending, categoryId: text.replace(/^(?:in|under|sa) /i, '') };
+  if (pending?.asking === 'product') return { ...pending, productName: text.replace(/^(?:called|named) /i, '') };
+  if (pending?.asking === 'price') return { ...pending, price: amount(text) };
+  if (preview.operation === 'create') {
+    const draft = { operation: 'create', productName: preview.productName, categoryId: preview.categoryId, price: preview.after.price };
+    if (/^(?:in|under|sa) /i.test(text)) return { ...draft, categoryId: text.replace(/^\S+ /, '') };
+    if (/^(?:named|called) /i.test(text)) return { ...draft, productName: text.replace(/^\S+ /, '') };
+    if (amount(text) != null) return { ...draft, price: amount(text) };
+  }
+  if (preview.operation === 'price' && amount(text) != null) return { operation: 'price', productName: 'it', price: amount(text) };
+  if (preview.operation === 'availability' && /^(?:available|unavailable|sold out)$/i.test(text)) {
+    return { operation: 'availability', productName: 'it', available: /^available$/i.test(text) };
+  }
+  return null;
+}
+
+export function catalogConversation({ text, branchLabel, inventory, categories = [], context, preview }) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  if (context?.branchLabel !== branchLabel) { context = null; preview = null; }
+  const words = text.trim().replace(/\s+/g, ' ').replace(/[?!.]+$/, '')
+    .replace(/^(?:(?:can|could|would) you )?(?:please |paki[- ]|palihug )?/i, '')
+    .replace(/ (?:please|po|palihug)$/i, '').replace(correction, '');
+  if (!words || analysis.test(words)) return null;
+  const draft = command(words) || answer(words, context, preview);
+  if (!draft) return null;
+  if (unsafe.test(words)) return { text: `Please ask for one menu change at a time in ${branchLabel}.` };
+  const { operation, available, price } = draft;
+  const ask = (asking, text, choices) => ({ text, choices: choices?.slice(0, 8), context: { branchLabel,
+    categoryId: draft.categoryId, itemId: draft.itemId, productName: draft.productName, pending: { ...draft, asking } } });
+  let target;
+  if (operation === 'create') {
+    const options = unique((categories ?? []).filter(catalogKey));
+    if (!options.length) return { text: 'Add a category in Menu first, then I can create a product there.' };
+    if (!named(draft.productName) || /\b(?:at|for|in|under|to|from|available|unavailable|price)\b|[₱$]/i.test(draft.productName)) {
+      return ask('product', 'What should I call the new product? Please give just its name.');
+    }
+    const matches = options.filter(name => draft.categoryId && same(name, draft.categoryId));
+    if (matches.length !== 1) return ask('category', `Which existing category should ${draft.productName} go in?`, options);
+    draft.categoryId = matches[0];
+    if (menuItems(inventory).some(row => row.categoryId === draft.categoryId && same(row.productName, draft.productName))) {
+      return { text: `${draft.productName} already exists in ${draft.categoryId}. What would you like to change?` };
+    }
+    target = { categoryId: draft.categoryId, productName: draft.productName };
+  } else {
+    const products = menuItems(inventory);
+    const pronoun = /^(?:it|its|that|this|ito|iyan|niya|siya|kini)$/i.test(draft.productName);
+    if (pronoun) Object.assign(draft, { productName: context?.productName, categoryId: context?.categoryId, itemId: context?.itemId });
+    const matches = products.filter(row => draft.productName && same(row.productName, draft.productName));
+    if (draft.itemId && !matches.some(row => row.itemId === draft.itemId && row.categoryId === draft.categoryId)) {
+      return { text: 'That menu item changed. Please ask again using the current product name.' };
+    }
+    if (!matches.length) {
+      if (!products.length) return { text: 'I can’t find any products in this branch’s menu.' };
+      return ask('product', 'Which menu product do you mean?', unique(products.map(row => row.productName)));
+    }
+    const selected = draft.categoryId ? matches.filter(row => same(row.categoryId, draft.categoryId)) : matches;
+    if (selected.length !== 1) {
+      const options = unique(matches.map(row => row.categoryId));
+      if (options.length < matches.length) return { text: 'Those products share a name and category. Please choose the item directly in Menu.' };
+      return ask('category', `Which category is ${draft.productName} in?`, options);
+    }
+    target = selected[0];
+    Object.assign(draft, target);
+  }
+  const request = { ...target, operation };
+  if (operation === 'create' || operation === 'price') {
+    if (!catalogPrice(price)) return ask('price', `What base price should I use for ${target.productName}? Enter ₱0 to ₱1,000,000 with up to two decimal places.`);
+    request.price = price;
+  }
+  if (operation === 'availability') request.available = available;
+  return { request, context: { ...target, branchLabel } };
+}

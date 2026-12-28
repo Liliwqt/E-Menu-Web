@@ -6,14 +6,14 @@ import json
 
 from fastapi import HTTPException
 
+from touchorders_core.api import assistant_stock
+from touchorders_core.api.assistant_stock import MAX_STOCK, StockTarget
 from touchorders_core.api.branch_membership import active_branch_role, snapshot_value
 from touchorders_core.api.lifecycle import assert_open, utc_ms
 from touchorders_core.api.orders import _stock
 
-MAX_STOCK = 1_000_000
 
-
-def _authorize(root, uid, company_id, branch_id, now):
+def _authorize(root, uid, company_id, branch_id, now, *, assistant=False):
     business = root.get(company_id) or {}
     branch = (business.get("branches") or {}).get(branch_id) or {}
     profile = branch.get("branchProfile")
@@ -35,7 +35,42 @@ def _authorize(root, uid, company_id, branch_id, now):
         or type(period_end) not in {int, float} or not period_end > now
     ):
         raise HTTPException(403, "An active branch plan is required to adjust stock")
+    if assistant and (role not in {"owner", "manager"} or entitlement["plan"] != "premium"):
+        raise HTTPException(403, "The inventory assistant requires an owner or manager on a Premium branch")
     return branch
+
+
+def _adjustment_key(uid, adjustment_id):
+    return hashlib.sha256(f"{uid}\0{adjustment_id}".encode()).hexdigest()
+
+
+def _commit(branch, mutations, *, uid, now, key, fingerprint, mode, note):
+    # First validate every requested size, then commit all counts and history.
+    audit = []
+    history = branch.setdefault("inventoryHistory", {})
+    for line, sizes, record, before, after in mutations:
+        # Keep inventory metadata, including the QR reservation generation ID.
+        sizes[line.size] = {
+            **(record if isinstance(record, dict) else {}),
+            "stock": after, "currentStock": after, "lastUpdated": now, "lastModifiedBy": uid,
+        }
+        entry = {
+            "type": "increase" if after > before else "decrease",
+            "quantity": abs(after - before), "previousStock": before, "newStock": after,
+            "userId": uid, "note": note, "timestamp": now,
+        }
+        history.setdefault(line.history_key, {})[key] = entry
+        audit.append({"categoryId": line.categoryId, "itemId": line.itemId, "size": line.size, **entry})
+
+    # This server-written node is distinct from the legacy dashboard history
+    # that old clients can write. It is removed with the branch.
+    branch.setdefault("stockAdjustments", {})[key] = {
+        "intent": fingerprint, "mode": mode, "changes": audit,
+    }
+
+
+class _ReadOnly(Exception):
+    """Abort a lookup transaction before the SDK sends a root PUT."""
 
 
 class FirebaseStockService:
@@ -45,7 +80,7 @@ class FirebaseStockService:
     def adjust(self, *, uid, body):
         company, branch_id = body.companyId, body.branchId
         changes = sorted(body.changes, key=lambda line: (line.categoryId, line.itemId, line.size))
-        key = hashlib.sha256(f"{uid}\0{body.adjustmentId}".encode()).hexdigest()
+        key = _adjustment_key(uid, body.adjustmentId)
         encoded = json.dumps({
             "mode": body.mode, "note": body.note,
             "changes": [line.model_dump() for line in changes],
@@ -88,30 +123,67 @@ class FirebaseStockService:
                     raise HTTPException(409, "Updated stock exceeds the allowed range")
                 mutations.append((line, sizes, record, previous, next_stock))
 
-            # First validate every requested size, then commit all counts and history.
-            audit = []
-            history = branch.setdefault("inventoryHistory", {})
-            for line, sizes, record, before, after in mutations:
-                # Keep inventory metadata, including the QR reservation generation ID.
-                sizes[line.size] = {
-                    **(record if isinstance(record, dict) else {}),
-                    "stock": after, "currentStock": after, "lastUpdated": now, "lastModifiedBy": uid,
-                }
-                entry = {
-                    "type": "increase" if after > before else "decrease",
-                    "quantity": abs(after - before), "previousStock": before, "newStock": after,
-                    "userId": uid, "note": body.note, "timestamp": now,
-                }
-                history.setdefault(line.history_key, {})[key] = entry
-                audit.append({"categoryId": line.categoryId, "itemId": line.itemId, "size": line.size, **entry})
-
-            # This server-written node is distinct from the legacy dashboard history
-            # that old clients can write. It is removed with the branch.
-            branch.setdefault("stockAdjustments", {})[key] = {
-                "intent": fingerprint, "mode": body.mode, "changes": audit,
-            }
+            _commit(branch, mutations, uid=uid, now=now, key=key, fingerprint=fingerprint,
+                    mode=body.mode, note=body.note)
             outcome.update(adjustmentId=str(body.adjustmentId), duplicate=False)
             return root
 
         self.db.reference().transaction(apply)
         return outcome
+
+    def _assistant(self, uid, body, operation, *, read_only=False):
+        outcome = {}
+
+        def apply(root):
+            outcome.clear()
+            now = self.clock()
+            branch = _authorize(root or {}, uid, body.companyId, body.branchId, now, assistant=True)
+            outcome.update(operation(branch, uid, body, now))
+            if read_only:
+                raise _ReadOnly
+            return root
+
+        try:
+            self.db.reference().transaction(apply)
+        except _ReadOnly:
+            pass
+        return outcome
+
+    def preview(self, *, uid, body):
+        return self._assistant(uid, body, assistant_stock.preview, read_only=body.operation == "lookup")
+
+    def cancel(self, *, uid, body):
+        def cancel_pending(branch, uid, body, now):
+            assistant_stock.consume(branch, uid, body, now)
+            return {"adjustmentId": str(body.adjustmentId), "cancelled": True}
+
+        return self._assistant(uid, body, cancel_pending)
+
+    def confirm(self, *, uid, body):
+        if getattr(body, "confirmed", None) is not True:
+            raise HTTPException(422, "Explicit confirmation is required")
+
+        def commit_pending(branch, uid, body, now):
+            key = _adjustment_key(uid, body.adjustmentId)
+            existing = (branch.get("stockAdjustments") or {}).get(key)
+            if existing is not None:
+                # Use only an assistant receipt, never a manual adjustment with a caller-chosen ID.
+                if not existing["intent"].startswith("assistant:v1:"):
+                    raise HTTPException(409, "This stock save ID belongs to a different adjustment")
+                entry = existing["changes"][0]
+                return {"adjustmentId": str(body.adjustmentId), "duplicate": True,
+                        "before": entry["previousStock"], "after": entry["newStock"]}
+
+            row = assistant_stock.consume(branch, uid, body, now)
+            target = StockTarget(**row["target"])
+            observed, version, sizes, record = assistant_stock.observe(branch, target)
+            if version != row["version"]:
+                raise HTTPException(409, "The item or stock changed. Request a new preview.")
+            before, after = observed["before"], row["after"]
+            fingerprint = "assistant:v1:" + hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+            _commit(branch, [(target, sizes, record, before, after)], uid=uid, now=now, key=key,
+                    fingerprint=fingerprint, mode="restock" if row["operation"] == "add" else "recount",
+                    note=f"Inventory assistant: {row['operation']}")
+            return {"adjustmentId": str(body.adjustmentId), "duplicate": False, "before": before, "after": after}
+
+        return self._assistant(uid, body, commit_pending)

@@ -198,6 +198,17 @@ def _run_analysis(body, request, response, identity, gateway, entitlements):
             model='gpt-6-luna', max_output_tokens=TOKENS[body.mode], temperature=.35,
             output_schema=OUTPUTS[body.mode])
         content=validate_analysis(body.mode,content)
+        if content.get('stockIntent') is not None:
+            # Discard generated prose (including any claims about execution).
+            # Only the inventory service can provide counts or a receipt.
+            allowed = grant.plan == 'premium'
+            content.update(
+                stockIntent=content['stockIntent'] if allowed else None,
+                answer=('Check this item in Inventory. No changes made.' if allowed else
+                        'This chat can help with revenue and product analysis. Use Inventory for stock changes.'),
+                keyPoints=[], recommendation='', confidenceScore=0,
+                simulation={key: None for key in content['simulation']},
+            )
         entitlements.finish(grant,body.requestId,identity.uid)
         runtime.observed('succeeded')
         if entitlements.authorize(**scope)!=grant: raise HTTPException(403,'Subscription changed; reload the plan')

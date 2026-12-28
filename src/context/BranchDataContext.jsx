@@ -15,6 +15,10 @@ import { recordBranchActivity } from '../lib/lifecycleApi';
 const BranchDataContext = createContext(null);
 const EMPTY_OBJECT = {};
 const EMPTY_LIST = [];
+const EMPTY_MENU = { inventory: EMPTY_OBJECT, categories: EMPTY_LIST };
+function subscribeMenu(branchId, publish, onError) {
+  return onMenuAndInventoryChange(branchId, (inventory, categories) => publish({ inventory, categories }), onError);
+}
 
 /**
  * Single source of truth for a branch's live data.
@@ -27,7 +31,8 @@ export function BranchDataProvider({ branchId, children }) {
   const { workspace, can } = useAuth();
   if (branchId && workspace?.companyId) setBranchContext(branchId, workspace.companyId);
   const analyticsResource = useLiveResource(onAnalyticsChange, branchId, null);
-  const inventoryResource = useLiveResource(onMenuAndInventoryChange, branchId, EMPTY_OBJECT);
+  const menu = useLiveResource(subscribeMenu, branchId, EMPTY_MENU);
+  const inventoryResource = useMemo(() => ({ ...menu, data: menu.data.inventory }), [menu]);
   const logsResource = useLiveResource(onLogsChange, branchId, EMPTY_LIST);
   const trashResource = useLiveResource(onDeletedLogsChange, branchId, EMPTY_LIST);
   const exclusionsResource = useLiveResource(onAnalyticsExclusionsChange, branchId, EMPTY_OBJECT);
@@ -94,6 +99,7 @@ export function BranchDataProvider({ branchId, children }) {
     analytics,
     analyticsLoaded: analytics !== null,
     inventory,
+    categories: menu.data.categories,
     inventoryLoaded,
     logs: logsWithExclusions,
     logsLoaded,

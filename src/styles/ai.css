@@ -74,6 +74,10 @@
 .ai-msg { display: grid; gap: 6px; animation: fadeIn var(--dur-fast) ease both; }
 
 .ai-msg--user { justify-items: end; }
+.ai-drawer__title, .ai-msg__bubble, .ai-drawer__input input { min-width: 0; overflow-wrap: anywhere; }
+.ai-stock-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ai-stock-actions .btn { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ai-drawer__body > * { flex-shrink: 0; }
 
 .ai-msg__bubble {
   max-width: 88%;
@@ -122,6 +126,12 @@
 .ai-sim__row { display: flex; justify-content: space-between; gap: 10px; }
 .ai-sim__row b { color: var(--text-3); font-weight: 650; font-size: var(--text-xs); text-transform: none; }
 
+.ai-msg__bubble p { white-space: pre-line; }
+.ai-voice { display: flex; flex-wrap: wrap; gap: 8px; padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--border); }
+.ai-voice p { margin: 0; width: 100%; font-size: var(--text-sm); color: var(--text-2); }
+.ai-voice .ai-tool, .ai-drawer__input .btn { min-height: 44px; }
+.ai-drawer__input .btn { min-width: 44px; }
+.ai-drawer__input input { flex: 1; }
 .ai-drawer__input {
   display: flex;
   gap: 8px;

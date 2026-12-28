@@ -6,14 +6,16 @@ from firebase_admin import db
 from touchorders_core.api.app import create_app
 from touchorders_core.api.auth import FakeIdentityVerifier, VerifiedIdentity
 from touchorders_core.api.entitlements import FirebaseEntitlementService
+from touchorders_core.api.stock import FirebaseStockService
+from google.auth.credentials import AnonymousCredentials
 from touchorders_core.api.ai_schemas import EXAMPLES
 from touchorders_core.settings import Settings
 
 assert os.environ.get("FIREBASE_DATABASE_EMULATOR_HOST") == "127.0.0.1:9000"
 firebase_admin.initialize_app(
-    options={
+    AnonymousCredentials(), options={
         "projectId": "demo-menu-kiosk",
-        "databaseURL": "https://demo-menu-kiosk.firebaseio.com",
+        "databaseURL": "http://127.0.0.1:9000/?ns=demo-menu-kiosk",
     }
 )
 
@@ -29,6 +31,10 @@ class Gateway:
                 keyPoints=["Only recorded branch data is used."],
             )
             result["simulation"] = {key: None for key in result["simulation"]}
+            if json.loads(kwargs["user_prompt"])["question"] == "Ipasok 5 cups medium coffee":
+                result.update(answer="I already changed it.", stockIntent={
+                    "operation": "add", "product": "Coffee", "size": "Medium", "unit": "cups", "amount": 5,
+                })
         if mode in ("realtime", "live"):
             result = {
                 "mode": mode,
@@ -50,4 +56,5 @@ app = create_app(
         {role: VerifiedIdentity(uid=role) for role in ("owner", "manager", "staff")}
     ),
     entitlement_service=FirebaseEntitlementService(db),
+    stock_service=FirebaseStockService(db),
 )

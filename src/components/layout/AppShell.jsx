@@ -78,7 +78,8 @@ export default function AppShell({ children, title }) {
   const { theme, toggleTheme } = useTheme();
   const { branchId, aiAnalyticsData, hasOrders } = useBranchData();
   const { setBranchData } = useLiveAnalyst();
-  const [aiOpen, setAiOpen] = useState(false);
+  // Lazy until first use; keep an uncertain stock receipt recoverable across closes.
+  const [aiOpen, setAiOpen] = useState(null);
   const [aiAction, setAiAction] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -106,7 +107,7 @@ export default function AppShell({ children, title }) {
     setBranchData({ branchId, aiAnalyticsData, hasOrders });
   }, [branchId, aiAnalyticsData, hasOrders, setBranchData]);
 
-  // Lets any page open the AI Analyst pre-loaded with a module action
+  // Lets any page open the AI Assistant pre-loaded with a module action
   // (e.g. the dashboard's AI suite cards): dispatch 'emp:open-ai'.
   useEffect(() => {
     if (!aiEnabled) return undefined;
@@ -219,7 +220,7 @@ export default function AppShell({ children, title }) {
           {aiEnabled && (
             <button className="shell__navItem" onClick={() => setAiOpen(true)}>
               <Sparkles size={18} />
-              AI Analyst
+              AI Assistant
             </button>
           )}
         </nav>
@@ -261,7 +262,7 @@ export default function AppShell({ children, title }) {
             {aiEnabled && (
               <button className="shell__aiBtn" onClick={() => setAiOpen(true)}>
                 <Sparkles size={15} />
-                Ask AI Analyst
+                Ask AI Assistant
               </button>
             )}
             {/* Account sits in the header corner, matching the mobile header.
@@ -363,12 +364,12 @@ export default function AppShell({ children, title }) {
             {aiEnabled && (
               <button className="shell__navItem" onClick={() => { setMoreOpen(false); setAiOpen(true); }}>
                 <Sparkles size={18} />
-                AI Analyst
+                AI Assistant
               </button>
             )}
       </Modal>
 
-      {aiEnabled && aiOpen && (
+      {aiEnabled && aiOpen !== null && (
         <Suspense fallback={null}>
           <AIAnalystDrawer
             open={aiOpen}

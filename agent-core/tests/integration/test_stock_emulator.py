@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from tests.unit.test_stock import BRANCH, COMPANY, KIOSK, STAFF, adjustment, change, fixture, sale
+from touchorders_core.api.assistant_stock import AssistantConfirm, AssistantPreview
 from touchorders_core.api.orders import FirebaseOrderService
 from touchorders_core.api.stock import FirebaseStockService
 
@@ -84,6 +85,29 @@ def test_real_checkout_and_staff_adjustment_detect_concurrent_changes():
         assert exc.value.status_code == 409
         assert stock.adjust(uid=STAFF, body=body)["duplicate"] is True
         assert after == branch.get()
+
+        # The assistant uses the same backend as a manual recount and checkout.
+        database.reference(f"billingEntitlements/{COMPANY}/{BRANCH}/plan").set("premium")
+        scope = {"companyId": COMPANY, "branchId": BRANCH}
+        request = AssistantPreview(**scope, **change(), operation="remove", productName="Tea", unit="cups")
+        lookup = request.model_copy(update={"operation": "lookup", "amount": None})
+        assert stock.preview(uid="owner", body=lookup)["before"] == 10
+        assert branch.get() == after
+        preview = stock.preview(uid="owner", body=request)
+        confirm = AssistantConfirm(**scope, adjustmentId=preview["adjustmentId"], confirmed=True)
+        counter.submit(uid=KIOSK, body=sale())
+        with pytest.raises(HTTPException) as exc:
+            stock.confirm(uid="owner", body=confirm)
+        assert exc.value.status_code == 409
+        preview = stock.preview(uid="owner", body=request)
+        confirm = AssistantConfirm(**scope, adjustmentId=preview["adjustmentId"], confirmed=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(stock.confirm, uid="owner", body=confirm) for _ in range(2)]
+            assert sorted(f.result()["duplicate"] for f in futures) == [False, True]
+        saved = branch.get()
+        assert saved["inventory"]["Drinks"]["tea"]["sizes"]["Medium"]["stock"] == 6
+        assert len(saved["stockAdjustments"]) == 2
+        assert "assistantStockPreviews" not in saved
     finally:
         if seeded:
             reference.delete()

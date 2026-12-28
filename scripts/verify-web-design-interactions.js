@@ -146,7 +146,7 @@ async (page) => {
     const dialog=page.getByRole('dialog');
     record(role+' cannot see owner payment settings',await dialog.getByRole('button',{name:'Customer payments',exact:true}).count()===0);
     record(role+' manual QR capability stays correct',await dialog.getByRole('button',{name:'Manual payment QR',exact:true}).count()===(role==='manager'&&manualQrAvailable?1:0));
-    if(role==='staff') record('Staff cannot open AI',await dialog.getByRole('button',{name:'AI Analyst',exact:true}).count()===0);
+    if(role==='staff') record('Staff cannot open AI',await dialog.getByRole('button',{name:'AI Assistant',exact:true}).count()===0);
     await page.keyboard.press('Escape');
   }
   await visit('/');await page.getByRole('button',{name:'Need help?',exact:true}).click();

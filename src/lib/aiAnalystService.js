@@ -43,5 +43,37 @@ export async function generateAIAnalysis(analyticsData, branchId, forceRefresh =
   });
 }
 
+// Same authenticated, abortable scope as chat. The server owns adjustment IDs;
+// timeouts and unreadable receipts are unknown outcomes, not failed saves.
+export function assistantTransport(branchId, domain) {
+  const prefix = domain === 'catalog' ? 'catalog/' : '';
+  const expected = aiSession.getScope();
+  return (action, payload) => {
+    if (!expected || expected !== aiSession.getScope() || expected.branchId !== branchId ||
+        expected.billing?.plan !== 'premium' || !canUseAiMode(expected.billing, 'opschat') ||
+        !['stock', 'catalog'].includes(domain) || !['preview', 'confirm', 'cancel'].includes(action)) {
+      throw new DOMException('AI session changed', 'AbortError');
+    }
+    return aiSession.run(`${domain}:${action}`, async ({ scope, signal }) => {
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      const timeout = setTimeout(abort, 20000);
+      try {
+        const response = await backendFetch(`/api/inventory/assistant/${prefix}${action}`, {
+          method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...payload, companyId: scope.companyId, branchId }),
+        });
+        return { status: response.status, data: response.ok || response.status === 409 ? await response.json().catch(() => null) : null };
+      } catch {
+        return { status: 0 };
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', abort);
+      }
+    }, { deduplicate: false });
+  };
+}
+
 // Report caching now belongs to the authorized backend; refresh remains subject to its cooldown.
 export function clearAnalysisCache() {}

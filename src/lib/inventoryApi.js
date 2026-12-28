@@ -144,7 +144,8 @@ export function onMenuAndInventoryChange(branchId, callback, onError) {
       });
     });
 
-    callback(merged);
+    // Keep empty categories available for product creation without a second menu listener.
+    callback(merged, Object.keys(latestCategories ?? {}));
   }
 
   const catHandler = (snapshot) => {

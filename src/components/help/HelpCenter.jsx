@@ -103,16 +103,16 @@ const SECTIONS = [
   {
     id: 'ai-analyst',
     icon: Sparkles,
-    title: 'AI Analyst',
+    title: 'AI Assistant',
     content: [
       {
         heading: 'Where to find it',
-        text: 'Look for the "Ask AI Analyst" button at the top right of your screen.',
+        text: 'Select “Ask AI Assistant” at the top right. On a phone, open More and select AI Assistant.',
         visualIcon: Sparkles,
       },
       {
         heading: 'What it does',
-        text: 'Your smart digital assistant.\n\n• Ask questions like "What should I prep for tomorrow?"\n• Get advice on how to improve sales.\n• The AI reads your actual store data to give real answers.',
+        text: 'Ask about sales or what to prep tomorrow. With operations assistance, try “Show the latest order”, “Create a product” or “How many lattes are left?” followed by “Add 5 more.” Separate up to three changes with “then”. Confirm each preview separately. Cancel stops the remaining steps, not earlier saves.\n\nSay “Call me Sam” to personalize this chat. Voice options let you dictate a draft on supported browsers. Review it before you send. Orders are read-only.',
       }
     ],
   },

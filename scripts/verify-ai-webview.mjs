@@ -62,9 +62,11 @@ try{
   await page.goto(`https://touch-menu-web.online/menu/main?deviceRole=${role}`);
   await page.getByRole('button',{name:'Mark Coffee sold out',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>typeof window.AndroidKiosk),'object');
-  const trigger=page.getByRole('button',{name:'AI',exact:true});
+  const more=page.getByRole('button',{name:'More',exact:true});
+  if(await more.isVisible())await more.click();
+  const trigger=page.getByRole('button',{name:/^(Ask )?AI Assistant$/});
   if(role==='manager'){
-   await trigger.first().click();const input=page.getByLabel('Message the AI analyst');await input.fill('How can recorded revenue improve?');
+   await trigger.first().click();const input=page.getByLabel('Message the AI assistant');await input.fill('How can recorded revenue improve?');
    await page.getByRole('button',{name:'Send',exact:true}).click();
    await page.getByText('WebView isolated response: recorded revenue is ₱180.',{exact:true}).waitFor();
    assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('ai_analyst_cache_'))||Object.keys(sessionStorage).some(k=>k.startsWith('emp_ai_chat_')||k==='aiFeedItems')),false);

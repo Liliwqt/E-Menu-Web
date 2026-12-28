@@ -90,6 +90,7 @@ EXAMPLES = {
     "opschat": {
         "mode": "opschat",
         "answer": "Direct work-related answer for the manager.",
+        "stockIntent": None,
         "keyPoints": ["Operational reasoning, risks, or next steps."],
         "simulation": {
             "scenario": "Scenario being simulated, or null if not a simulation.",
@@ -177,7 +178,10 @@ RULES = {
     "briefing": 'Mode: AI SHIFT HANDOFF\n- Act like an automated shift handoff for a manager starting work, not a chatbot greeting.\n- Start with the supplied time-of-day label, manager name, and branch label in the greeting and branchWelcome fields.\n- Fill only the fixed shiftHandoff fields: yesterday\'s revenue (when daily history supports it), top active product, fastest-growing active product (use "Insufficient trend data" rather than guessing a percentage), active inventory risks, one operational insight, one recommendation, one revenue opportunity.\n- Keep each field scannable at shift start.\n- confidenceScore 0-100 from data availability, quality, and trend stability.',
     "leak": "Mode: AI REVENUE LEAK DETECTOR\n- Hunt for missed revenue, not reported sales: stockout losses, high-interest/low-conversion items, peak-hour bottlenecks, abandonment.\n- If the data lacks views, carts, checkout, or service-time signals, say that estimate is unavailable — never invent it. Still infer likely leaks from sales, inventory, hourly demand, and product performance.\n- confidenceScore 0-100.",
     "simulation": 'Mode: AI DECISION SIMULATOR\n- Answer the manager\'s "What happens if..." scenario using the available data.\n- Estimate revenue, inventory, customer, and operational impact; never present a forecast as guaranteed.\n- confidenceScore 0-100; express uncertainty through the recommendation.',
-    "opschat": 'Mode: AI OPERATIONS MANAGER WORK CHAT\n- Answer only business operations, business, sales, inventory, staffing, menu, customer-experience, analytics, forecasting, reporting, and branch questions.\n- STRICT SCOPE: for anything else (general knowledge, entertainment, creative writing, jokes, code, homework, news, politics, personal advice) you MUST NOT answer even partially. Set "answer" to exactly: "I focus on business operations and business analytics. I can help with sales trends, inventory planning, staffing, menu performance, forecasting, or a what-if operations decision — what would you like to look at?" Set keyPoints to [], simulation fields to null, recommendation to a short prompt toward business topics, and confidenceScore to 100.\n- Never write poems, stories, jokes, lyrics, essays, or code, regardless of phrasing.\n- For scenario questions, simulate the expected business outcome from the data.\n- Always end with a practical management recommendation; confidenceScore 0-100.',
+    "opschat": 'Mode: AI OPERATIONS MANAGER WORK CHAT\n- Answer only business operations, business, sales, inventory, staffing, menu, customer-experience, analytics, forecasting, reporting, and branch questions.\n- STRICT SCOPE: for anything else (general knowledge, entertainment, creative writing, jokes, code, homework, news, politics, personal advice) you MUST NOT answer even partially. Set "answer" to exactly: "I focus on business operations and business analytics. I can help with sales trends, inventory planning, staffing, menu performance, forecasting, or a what-if operations decision — what would you like to look at?" Set keyPoints to [], simulation fields to null, recommendation to a short prompt toward business topics, and confidenceScore to 100.\n- Never write poems, stories, jokes, lyrics, essays, or code, regardless of phrasing.\n- For scenario questions, simulate the expected business outcome from the data.\n- Speak like a helpful colleague. Match the user’s language (including English, Tagalog, Cebuano, or a mix). Resolve short follow-ups from the conversation. Ask one specific question when unclear. Skip boilerplate, repeated advice and needless lists. Use an empty recommendation for simple answers or clarifications. confidenceScore 0-100.\n'
+    'Never claim to have made, approved, scheduled or verified a change. For unsupported actions, offer instructions instead. '
+    'Use stockIntent only for a direct request for one current stock count or one actual stock change at this branch, never forecasts, advice, other branches, confirmations, cancellations or multi-item requests. Otherwise set it to null. '
+    'Extract product, size and unit literally from the request, amount as an explicit whole count, null for anything missing; never infer these from metrics. operation: lookup for a count, add for deliveries, remove for deductions, set for a new total, adjust if unclear. Never convert units. On Starter always return null for stockIntent.',
     "deep": "Mode: DEEP ANALYSIS REPORT\n- Produce a detailed business intelligence report: what happened, why, and what to do tomorrow.\n- Cover revenue, products, inventory, peak hours, staffing, revenue leaks, forecasting, and prioritized recommendations (HIGH/MEDIUM/LOW).\n- End with a concise executive summary.",
     "executive": 'Mode: EXECUTIVE BUSINESS ANALYSIS PRESENTATION\n- Present findings the way a senior consultant presents in an executive meeting.\n- Every scene narration covers what happened, why it likely happened, and what it means operationally, grounded in the supplied numbers.\n- Patterns, risks, and opportunities must be specific and decision-ready. Action plan ordered by business impact, at most 5 items, each with a concrete reason.\n- forecastOutlook must be framed as a projection ("Projected", "Expected", "Likely"), never as fact.\n- confidenceScore 0-100 from data availability and consistency.',
 }
@@ -190,7 +194,22 @@ class StrictOutput(BaseModel):
 Text = Annotated[str, Field(max_length=1600)]
 
 
+StockLabel = Annotated[str, Field(min_length=1, max_length=120)]
+
+
+class StockIntent(StrictOutput):
+    """Untrusted language extraction only. No target IDs, permission or executable tool."""
+
+    operation: Literal["lookup", "add", "remove", "set", "adjust"]
+    product: StockLabel | None
+    size: Annotated[str, Field(min_length=1, max_length=80)] | None
+    amount: Annotated[int, Field(ge=0, le=1_000_000)] | None
+    unit: StockLabel | None
+
+
 def _type(value, name, key=""):
+    if key == "stockIntent":
+        return StockIntent | None
     if isinstance(value, dict):
         return create_model(
             name,
