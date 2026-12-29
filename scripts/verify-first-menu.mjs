@@ -24,7 +24,13 @@ const bundle = await build({
       export function removeCategory(){} export function renameCategory(){} export function updateItem(){}
       export function deleteItem(){} export function setBestSeller(){} export function setItemAvailability(){}
       export function compressImage(){} export function onMenuLogsChange(){}
-      export const generateAIAnalysis = async ({reportContext},branch,force,mode) => { window.calls.push([mode,reportContext.scenario,reportContext.conversation]); const reply = window.replies.shift(); if(reply.error) throw new Error(reply.error); return reply; };
+      export const generateAIAnalysis = async ({reportContext},branch,force,mode,onDraft) => {
+        window.calls.push([mode,reportContext.scenario,reportContext.conversation]);
+        const reply = window.replies.shift();
+        if (reply.draft) { onDraft(reply.draft); await new Promise(resolve => window.finishReply = resolve); }
+        if(reply.error) throw new Error(reply.error);
+        return {mode, ...reply};
+      };
       export const assistantTransport = (_,domain) => async (action,body) => {
         window.calls.push([domain,action,body]);
         if (action==='cancel') return {status:200,data:{...body,cancelled:true}};
@@ -150,9 +156,26 @@ try {
   await button('Cancel').click();
   await page.getByText(/won’t change the menu/).waitFor();
   assert.deepEqual((await calls()).slice(1).map(c=>c[1]),['preview','cancel']);
-  await load({chat:true,plan:'starter',replies:[{answer:'Hi there.'},{error:'The AI service is temporarily unavailable.'}]});
+  for (const text of ['add iced tea to drinks for 75 pesos',
+    'create menu item iced tea in new category drinks at 75 pesos',
+    'use drinks as the new category for iced tea at 75 pesos']) {
+    await load({chat:true,replies:[]});
+    await send(text);
+    await confirm.waitFor();
+    await page.getByText(/Create the category.*drinks.*iced tea.*75.00/).waitFor();
+    assert.deepEqual(await calls(), [['catalog','preview',{operation:'create',productName:'iced tea',categoryId:'drinks',createCategory:true,price:75}]]);
+    await button('Cancel').click();
+    await page.getByText(/won’t change the menu/).waitFor();
+    assert.deepEqual((await calls()).map(c=>c[1]),['preview','cancel']);
+  }
+  await load({chat:true,plan:'starter',replies:[{draft:'Hi', answer:'Hi there.',confidenceScore:100},{error:'The AI service is temporarily unavailable.'}]});
   await send('hello');
+  await page.getByText('Hi',{exact:true}).waitFor();
+  assert.equal(await confirm.count(),0);
+  await page.evaluate(() => window.finishReply());
   await page.getByText('Hi there.').waitFor();
+  assert.equal(await page.getByText('Hi',{exact:true}).count(),0);
+  assert.equal(await page.getByText(/confidence/i).count(),0);
   await send('test');
   await page.getByText('The AI service is temporarily unavailable.').waitFor();
   assert.deepEqual((await calls()).map(c=>c[0]),['opschat','opschat']);

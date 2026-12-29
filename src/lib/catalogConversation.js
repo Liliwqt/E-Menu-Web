@@ -32,8 +32,35 @@ function menuItems(inventory) {
   return [...items.values()];
 }
 
+// A complete, priced menu instruction is unambiguous even without the word
+// “item”. Only accept simple labels and an explicit currency, never a count.
+function pricedCreation(text) {
+  const money = / (?:at|for) ((?:₱|PHP)\s*[\d,.]+|[\d,.]+ pesos?)$/i.exec(text);
+  if (!money || amount(money[1]) == null) return null;
+  const subject = text.slice(0, money.index);
+  const add = /^(?:add|create) (?:(?:a |an )?(?:menu item|item|product) )?(.+?) (?:in|under|to) ((?:(?:a |the )?new )?category )?(.+)$/i.exec(subject);
+  const use = !add && /^use (.+?) as (?:the |a )?new category for (.+)$/i.exec(subject);
+  if (!add && !use) return null;
+  const productName = add ? add[1] : use[2];
+  const categoryId = add ? add[3] : use[1];
+  for (const label of [productName, categoryId]) {
+    if (!/^[\p{L}][\p{L}\p{M}\d '’-]{0,119}$/u.test(label) ||
+        /\b(?:in|to|under|category|new|for|at|instead|unless|except|called|named|it|menu|item|price|please|add|remove|set|create)\b/i.test(label)) return null;
+  }
+  return { operation: 'create', productName, categoryId, price: amount(money[1]), createCategory: !!use || /new/i.test(add[2] || '') };
+}
+
+export function directCreation({ text, branchLabel, inventory, categories }) {
+  const words = text.trim().replace(/\s+/g, ' ').replace(/[.!]$/, '');
+  if (unsafe.test(words) || analysis.test(words)) return null;
+  const draft = pricedCreation(words);
+  return draft && resolveDraft(draft, { branchLabel, inventory, categories });
+}
+
 function createDraft(text) {
-  // Require an explicit menu/product cue. "Add 5 more" belongs to stock.
+  const priced = pricedCreation(text);
+  if (priced) return priced;
+  // Otherwise require an explicit menu/product cue. "Add 5 more" belongs to stock.
   const explicit = /^(?:create|add|make|gumawa ng|magdagdag ng|himo og|pagdugang og) (?:(?:a|an|the) )?(?:(?:new|bagong|bag-ong) )?(?:product|item|menu item|produkto)\b/i;
   const menu = / (?:to (?:the |our |my )?menu|sa menu)\b/i;
   const add = /^(?:add|idagdag ang|i-add ang|dugangi ang|pagdugang og) /i;
@@ -46,9 +73,10 @@ function createDraft(text) {
     draft.price = amount(price[1]);
     rest = rest.replace(price[0], '').trim();
   }
-  const category = /(?:^| )(?:under|in|sa) (?:(?:the )?category )?(.+)$/i.exec(rest);
+  const category = /(?:^| )(?:under|in|sa) (?:(?:the |a )?(new )?category )?(.+)$/i.exec(rest);
   if (category) {
-    draft.categoryId = category[1];
+    if (category[1]) draft.createCategory = true;
+    draft.categoryId = category[2];
     rest = rest.replace(category[0], '').trim();
   }
   draft.productName = rest;
@@ -114,28 +142,43 @@ export function catalogConversation({ text, branchLabel, inventory, categories =
   return resolveDraft(draft, { branchLabel, inventory, categories, context });
 }
 
+function operatorPrice(users, product, category) {
+  // Don't count the 1 in “Combo 1” as a price. Check the latest numeric
+  // reply even if malformed, rather than falling back to a rejected price.
+  const labels = [product, category].filter(name => name && /\d/.test(name))
+    .map(name => key(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const numbered = labels.length && new RegExp(`(?<![\\p{L}\\p{N}])(?:${labels.join('|')})(?![\\p{L}\\p{N}])`, 'gu');
+  const latest = users.map(text => numbered ? key(text).replace(numbered, ' ') : text).findLast(text => /\d/.test(text));
+  if (!latest || /[+\-−–]\s*(?:₱|PHP)?\s*\d|\d\s*%/i.test(latest)) return null;
+  const values = latest.match(/[.,]?\d+(?:[.,]\d+)*/g);
+  return values?.length === 1 ? amount(values[0]) : null;
+}
+
 // A suggestion can supply a category only when the user accepted it. Prices
 // and product names must come from the operator, never a generated example.
 export function catalogProposal(hint, { branchLabel, inventory, categories }, turns) {
   const { operation, product, category, price, available, createCategory } = hint;
-  const users = turns.filter(t => t.role === 'user').map(t => t.text);
+  if (!named(product)) return null;
   const mentions = (text, label) => (` ${key(text).replace(/[^\p{L}\p{N}]+/gu, ' ')} `)
     .includes(` ${key(label).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `);
+  // A new named request must not inherit unrelated prices or categories.
+  const start = turns.findLastIndex(t => t.role === 'user' && mentions(t.text, product) &&
+    /\b(?:add|create|make|set|change|update|gawing|gumawa|baguhin|usba|himua)\b/i.test(t.text));
+  const recent = turns.slice(Math.max(0, start));
+  const users = recent.filter(t => t.role === 'user').map(t => t.text);
   if (!['create', 'price', 'lookup', 'availability'].includes(operation) ||
-      !named(product) || !users.some(text => mentions(text, product)) ||
+      !users.some(text => mentions(text, product)) ||
       (category !== null && !catalogKey(category)) || typeof createCategory !== 'boolean' ||
       (createCategory && operation !== 'create') || (operation === 'create' && !category) ||
       (operation === 'availability' ? typeof available !== 'boolean' : available !== null)) return null;
   if (category && !users.some(text => mentions(text, category))) {
-    const accepted = turns.some((t, i) => t.role === 'assistant' && mentions(t.text, category) &&
-      turns[i+1]?.role === 'user' && /^(?:yes|okay|ok|sure|sige|oo|opo|go ahead)\b/i.test(turns[i+1].text));
+    const accepted = recent.some((t, i) => t.role === 'assistant' && mentions(t.text, category) &&
+      recent[i+1]?.role === 'user' && /^(?:yes|okay|ok|sure|sige|oo|opo|go ahead)(?:,? (?:please|po|go ahead))?[.!]*$/i.test(recent[i+1].text.trim()));
     if (!accepted && (createCategory || operation === 'create' ||
         menuItems(inventory).filter(row => same(row.productName, product)).length !== 1)) return null;
   }
   if (operation === 'create' || operation === 'price') {
-    if (!catalogPrice(price)) return null;
-    const prices = users.map(text => text.match(/(?<![\d.,+\-−])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\d|[.,]\d)/g)).filter(Boolean).at(-1);
-    if (prices?.length !== 1 || amount(prices[0]) !== price) return null;
+    if (!catalogPrice(price) || operatorPrice(users, product, category) !== price) return null;
   } else if (price !== null) return null;
   return resolveDraft({ operation, productName: product, categoryId: category, price, available, createCategory },
     { branchLabel, inventory, categories, structured: true });
@@ -152,13 +195,16 @@ function resolveDraft(draft, { branchLabel, inventory, categories, context, stru
       return ask('product', 'What should I call the new product? Please give just its name.');
     }
     const matches = options.filter(name => draft.categoryId && same(name, draft.categoryId));
-    if (draft.createCategory || (!structured && !options.length)) {
-      if (matches.length) return { text: 'That category already exists. Please choose the existing category.' };
+    // Category data sent to the model may be incomplete. A named category
+    // already present in the live menu needs no creation. In an empty menu
+    // the same preview must explicitly include creation of the chosen category.
+    if (!matches.length && (draft.createCategory || !options.length)) {
       if (!catalogKey(draft.categoryId)) return ask('category', `What category should I create for ${draft.productName}?`);
       draft.createCategory = true;
     } else {
       if (matches.length !== 1) return ask('category', `Which existing category should ${draft.productName} go in?`, options);
       draft.categoryId = matches[0];
+      draft.createCategory = false;
     }
     if (menuItems(inventory).some(row => row.categoryId === draft.categoryId && same(row.productName, draft.productName))) {
       return { text: `${draft.productName} already exists in ${draft.categoryId}. What would you like to change?` };

@@ -7,6 +7,7 @@ from statistics import mean, median, pstdev
 from zoneinfo import ZoneInfo
 from collections import Counter
 from itertools import combinations
+from touchorders_core.api.ai_reads import read_paths
 from touchorders_core.observability.privacy import safe_input, safe_label
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -192,11 +193,23 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
     base = f"{grant.company}/branches/{grant.branch}"
     # Explicit reads only. Never read a company/root snapshot.
     chat = mode == "opschat"
-    summary = _map(db.reference(base + "/analytics/summary").get())
-    product_rows = _map(db.reference(base + "/analytics/products").get())
-    daily_raw = _map(db.reference(base + "/analytics/daily").get())
-    hourly_raw = _map(db.reference(base + "/analytics/hourly").get())
-    categories = _map(db.reference(base + "/categories").get())
+    paths = [
+        f"{base}/analytics/summary",
+        f"{base}/analytics/products",
+        f"{base}/analytics/daily",
+        f"{base}/analytics/hourly",
+        f"{base}/categories",
+        f"{base}/branchProfile/timezone",
+    ]
+    if grant.plan == "premium":
+        paths.append(f"{base}/inventory")
+    summary, product_rows, daily_raw, hourly_raw, categories, timezone, *inventory = read_paths(db, *paths)
+    summary = _map(summary)
+    product_rows = _map(product_rows)
+    daily_raw = _map(daily_raw)
+    hourly_raw = _map(hourly_raw)
+    categories = _map(categories)
+    raw_inv = _map(inventory[0]) if inventory else {}
 
     def norm(text):
         return re.sub(r"[ _-]+", " ", str(text).strip().casefold())
@@ -205,11 +218,6 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
     inv = []
     category_names = []
     sampled = False
-    raw_inv = (
-        _map(db.reference(base + "/inventory").get())
-        if grant.plan == "premium"
-        else {}
-    )
     for category, items in categories.items():
         if chat and grant.plan == "premium":
             if not _chat_label(category) or not isinstance(items, dict) or len(category_names) >= 24:
@@ -305,9 +313,8 @@ def build_context(db, grant, mode, *, now_ms, memory=()):
         for day, hours in hourly_raw.items()
         if day in daily
     }
-    profile = db.reference(base + "/branchProfile/timezone").get() or "Asia/Manila"
     try:
-        zone = ZoneInfo(profile)
+        zone = ZoneInfo(timezone or "Asia/Manila")
     except (ValueError, KeyError):
         zone = ZoneInfo("Asia/Manila")
     now = datetime.fromtimestamp(now_ms / 1000, zone)

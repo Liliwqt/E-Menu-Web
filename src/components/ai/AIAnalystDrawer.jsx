@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useBranchData } from '../../context/BranchDataContext';
 import { branchLabel as branchNameFor } from '../../lib/branchLabel';
 import { generateAIAnalysis, assistantTransport } from '../../lib/aiAnalystService';
-import { assistantConversation, assistantProposal, awaitingReply } from '../../lib/assistantConversation';
+import { assistantConversation, assistantProposal, assistantReference, awaitingReply } from '../../lib/assistantConversation';
 import AssistantVoice from './AssistantVoice';
 import { useSubscription } from '../../context/SubscriptionContext';
 import { canUseAiMode } from '../../lib/planFeatures';
@@ -82,7 +82,7 @@ function AiMessage({ msg }) {
           </div>
         )}
 
-        {typeof data?.confidenceScore === 'number' && data.confidenceScore > 0 && (
+        {data?.mode !== 'opschat' && typeof data?.confidenceScore === 'number' && data.confidenceScore > 0 && (
           <div style={{ marginTop: 8 }}>
             <span className="pill pill--neutral num">{data.confidenceScore}% confidence</span>
           </div>
@@ -108,6 +108,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState('');
   const pendingRef = useRef(false);
   const bodyRef = useRef(null);
   const inputRef = useRef(null);
@@ -140,7 +141,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
     const observer = new ResizeObserver(showLatest);
     observer.observe(log);
     return () => observer.disconnect();
-  }, [messages, busy, open, voiceOpen]);
+  }, [messages, draft, busy, open, voiceOpen]);
 
   useEffect(() => {
     if (!open) { setVoiceOpen(false); return undefined; }
@@ -193,10 +194,13 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
           .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text }))
         : undefined;
       const extra = { ...(scenario || userText ? { scenario: scenario || userText } : {}), ...(conversation ? { conversation } : {}) };
+      if (mode === 'opschat' && operationsEnabled && inventoryLoaded) {
+        extra.itemReference = assistantReference(dialog, userText, categories, inventory, branchLabel);
+      }
       const payload = { ...aiAnalyticsData, reportContext: reportContext(extra) };
       // Question-specific modes (chat/simulation) are always fresh; the fixed one-click modes
       // (live/briefing/leak) are cache-first — the service cooldown guards repeat clicks.
-      const result = await generateAIAnalysis(payload, branchId, isChat, mode);
+      const result = await generateAIAnalysis(payload, branchId, isChat, mode, mode === 'opschat' ? setDraft : undefined);
       if (mode === 'opschat') {
         const action = await assistantProposal(request, result, conversation);
         if (action) return replyLocal(action);
@@ -231,6 +235,7 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
       }]);
     } finally {
       pendingRef.current = false;
+      setDraft('');
       setBusy(false);
     }
   }
@@ -282,7 +287,8 @@ export default function AIAnalystDrawer({ open, onClose, initialAction = null })
               </>}
             </div>
           )}
-          {busy && (
+          {busy && draft && <AiMessage msg={{ role: 'ai', text: draft }} />}
+          {busy && !draft && (
             <div className="ai-msg ai-msg--ai">
               <div className="ai-msg__bubble ai-typing" aria-label="Assistant is thinking">
                 <span /><span /><span />

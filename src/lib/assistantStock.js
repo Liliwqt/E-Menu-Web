@@ -1,8 +1,8 @@
 import { stockConversation } from './stockConversation.js';
+import { confirmsPreview } from './assistantConfirmation.js';
 
 const count = n => Number.isInteger(n) && n >= 0 && n <= 1_000_000;
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
-const yes = /^(?:yes(?:,? please)?|confirm|confirm stock change|go ahead|oo(?: po)?|sige|opo)[.!]*$/i;
 const no = /^(?:no(?:,? thanks)?|cancel|stop|never ?mind|hindi|wag|huwag|ayaw|dili)[.!]*$/i;
 const item = p => `${p.productName} (${p.size})`;
 const result = (text, state = {}) => ({ text, state });
@@ -31,7 +31,7 @@ export async function assistantStock({ text, state = {}, branchLabel, inventory,
   if ((!enabled && (preview || context)) || (preview && context?.branchLabel !== branchLabel)) {
     return result(`${failure(403)}${uncertain ? ' Check the original stock history before trying again.' : ''}`);
   }
-  if (!proposal && (uncertain || yes.test(text))) {
+  if (!proposal && (uncertain || confirmsPreview(text.trim(), 'stock'))) {
     if (!preview) {
       if (!context && !/^confirm/i.test(text)) return null;
       return result('There’s no stock change waiting for confirmation. What would you like to do?', state);

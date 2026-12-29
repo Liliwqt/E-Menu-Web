@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from touchorders_core.api.auth import IdentityError, IdentityVerifier, VerifiedIdentity
 from touchorders_core.api.ai_context import build_context
+from touchorders_core.api.ai_reads import previous_request
+from touchorders_core.api.ai_stream import draft_text, stream_chat
 from touchorders_core.api.ai_schemas import EXAMPLES, INTENT_KEYS, OUTPUTS, TOKENS, system_prompt, validate_analysis
 from touchorders_core.domain.enums import AgentName
 from touchorders_core.llm.budget import BudgetExceeded, LLMUnavailable
@@ -65,7 +67,14 @@ class Turn(BaseModel):
     role: Literal['user','assistant']
     text: str=Field(max_length=400)
 
+class ItemReference(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    product: str = Field(min_length=1, max_length=120)
+    category: str = Field(min_length=1, max_length=120)
+
+
 class AnalysisRequest(BaseModel):
+    itemReference: ItemReference | None = None
     model_config=ConfigDict(extra='forbid',strict=True)
     companyId: str=Field(pattern=r'^company-[a-z0-9-]+$',max_length=128)
     branchId: str=Field(pattern=r'^branch-[a-z0-9-]+$',max_length=128)
@@ -121,9 +130,18 @@ def require_identity(request:Request,verifier:IdentityVerifier=Depends(get_verif
 def analysis(body:AnalysisRequest,request:Request,response:Response,
              identity:VerifiedIdentity=Depends(require_identity),gateway=Depends(get_gateway),
              entitlements=Depends(get_entitlements)):
-    # A synchronous endpoint runs provider and RTDB work in FastAPI's bounded thread pool.
+    def run(draft=None):
+        return _analysis(body, request, identity, gateway, entitlements, draft)
+
+    response.headers['Cache-Control'] = 'no-store'
+    if body.mode == 'opschat' and request.headers.get('accept') == 'application/x-ndjson':
+        return stream_chat(run)
+    return run()
+
+
+def _analysis(body, request, identity, gateway, entitlements, draft):
     try:
-        return _run_analysis(body, request, response, identity, gateway, entitlements)
+        return _run_analysis(body, request, identity, gateway, entitlements, draft)
     except HTTPException:
         raise
     except Exception:
@@ -134,9 +152,13 @@ def analysis(body:AnalysisRequest,request:Request,response:Response,
         raise HTTPException(503, 'AI authorization or storage is temporarily unavailable') from None
 
 
-def _run_analysis(body, request, response, identity, gateway, entitlements):
-    response.headers['Cache-Control']='no-store'
-    started=time.monotonic()
+def _run_analysis(body, request, identity, gateway, entitlements, draft):
+    started = time.monotonic()
+    timings = {}
+
+    def elapsed():
+        return round((time.monotonic() - started) * 1000)
+
     try:
         if str(UUID(body.requestId))!=body.requestId: raise ValueError('request')
         question=safe_input(body.question)
@@ -146,17 +168,19 @@ def _run_analysis(body, request, response, identity, gateway, entitlements):
     if body.mode in ('opschat','simulation') and not question: raise HTTPException(400,'A business question is required')
     scope=dict(uid=identity.uid,company=body.companyId,branch=body.branchId,mode=body.mode)
     grant=entitlements.authorize(**scope)
-    fingerprint=hashlib.sha256(json.dumps(dict(mode=body.mode,question=body.question,conversation=[t.model_dump() for t in body.conversation],force=body.forceRefresh),sort_keys=True).encode()).hexdigest()
+    timings['authorized_ms'] = elapsed()
+    fields = dict(mode=body.mode, question=body.question, conversation=[t.model_dump() for t in body.conversation], force=body.forceRefresh)
+    if body.itemReference:
+        if body.mode != 'opschat' or grant.plan != 'premium':
+            raise HTTPException(400, 'Item references are only available in Premium chat')
+        fields['itemReference'] = body.itemReference.model_dump()
+    fingerprint = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
     runtime=request.app.state.ai_runtime
     key=(identity.uid,grant.company,grant.branch,grant.plan,grant.period_start,body.mode)
     request_key=key+(body.requestId,fingerprint)
     # Rate limits include duplicate lookups and report hits, but only generations cost allowance.
     entitlements.check_attempt(identity.uid, grant)
-    existing = entitlements.db.reference(
-        f'aiRequests/{grant.company}/{grant.branch}/{body.requestId}'
-    ).get() or entitlements.db.reference(
-        f'aiUsage/{grant.company}/{grant.branch}/{grant.period_start}/requests/{body.requestId}'
-    ).get()
+    existing = previous_request(entitlements.db, grant, body.requestId)
     if existing:
         if (not isinstance(existing, dict) or existing.get('uid') != identity.uid
                 or existing.get('fingerprint') != fingerprint
@@ -184,21 +208,51 @@ def _run_analysis(body, request, response, identity, gateway, entitlements):
             return result
     grant = entitlements.reserve(**scope, request_id=body.requestId,
                                  fingerprint=fingerprint, count_attempt=False)
-    provider_started=False
+    timings['reserved_ms'] = elapsed()
+    provider_started = False
+    sent = ''
+
+    def on_content(snapshot):
+        nonlocal sent
+        if 'first_content_ms' not in timings:
+            timings['first_content_ms'] = elapsed()
+        text = draft_text(snapshot)
+        if not text.startswith(sent) or len(text) < len(sent) + 4:
+            return
+        if not sent:
+            if entitlements.authorize(**scope) != grant:
+                raise HTTPException(403, 'Subscription changed; reload the plan')
+            timings['first_draft_ms'] = elapsed()
+        draft(text)
+        sent = text
+
     try:
         memory = () if body.mode == 'opschat' else entitlements.context(grant)
         context=build_context(entitlements.db,grant,body.mode,now_ms=entitlements.clock(),memory=memory)
+        timings['context_ms'] = elapsed()
+        # Only re-use already sanitized, current branch labels. Never forward
+        # arbitrary client-provided metadata or trust a reference as authority.
+        ref = body.itemReference
+        if ref and body.mode == 'opschat' and grant.plan == 'premium':
+            for row in context.get('inventory', []):
+                if (row['name'], row['category']) == (ref.product, ref.category):
+                    context['itemReference'] = dict(product=row['name'], category=row['category'])
+                    break
         payload=json.dumps(dict(context=context,question=question,conversation=turns),ensure_ascii=False)
         if len(payload)>32000: raise ValueError('context_size')
         # Recheck immediately before provider transmission (context reads can take time).
         if entitlements.authorize(**scope)!=grant: raise HTTPException(403,'Subscription changed; reload the plan')
         provider_started=True
+        timings['provider_start_ms'] = elapsed()
         content,input_tokens,output_tokens=gateway.analysis_completion(
             agent=AgentName.BUSINESS_ANALYST,purpose='dashboard_analysis',
             system_prompt=system_prompt(body.mode,grant.plan),user_prompt=payload,
             model='gpt-6-luna', max_output_tokens=TOKENS[body.mode], temperature=.35,
-            output_schema=OUTPUTS[body.mode])
+            output_schema=OUTPUTS[body.mode], **({'on_content': on_content} if draft else {}))
+        timings['provider_end_ms'] = elapsed()
         content=validate_analysis(body.mode,content)
+        if sent and (any(content[k] is not None for k in INTENT_KEYS) or not content['answer'].lstrip().startswith(sent)):
+            raise ValueError('inconsistent_draft')
         if body.mode == 'opschat' and any(content[key] is not None for key in INTENT_KEYS):
             # Hints are not receipts. Only a separate authorized service or the
             # current Orders feed may provide a preview, result or confirmation.
@@ -221,7 +275,7 @@ def _run_analysis(body, request, response, identity, gateway, entitlements):
         result=dict(requestId=body.requestId,mode=body.mode,analysis=content,generatedAt=datetime.now(timezone.utc).isoformat(),fromCache=False,contextTruncated=context['contextTruncated'])
         if policy: runtime.put(runtime.reports,key,result)
         runtime.put(runtime.completed,request_key,result)
-        logger.info('ai_completed',request_id=body.requestId,mode=body.mode,scope=hashlib.sha256(f'{grant.company}/{grant.branch}'.encode()).hexdigest()[:16],duration_ms=round((time.monotonic()-started)*1000),input_tokens=input_tokens,output_tokens=output_tokens)
+        logger.info('ai_completed',request_id=body.requestId,mode=body.mode,scope=hashlib.sha256(f'{grant.company}/{grant.branch}'.encode()).hexdigest()[:16],duration_ms=elapsed(), milestones_ms=timings,input_tokens=input_tokens,output_tokens=output_tokens)
         return result
     except Exception as exc:
         category='budget' if isinstance(exc,BudgetExceeded) else 'circuit' if isinstance(exc,LLMUnavailable) else 'validation' if isinstance(exc,ValueError) else describe_transport_failure(exc)
@@ -234,7 +288,7 @@ def _run_analysis(body, request, response, identity, gateway, entitlements):
         except Exception: logger.warning('ai_reservation_finalize_failed',request_id=body.requestId,category='database')
         runtime.observed('failed',category)
         logger.warning('ai_failed', request_id=body.requestId, mode=body.mode, category=category,
-                       duration_ms=round((time.monotonic()-started)*1000),
+                       duration_ms=elapsed(), milestones_ms=timings,
                        **validation_details(body.mode, exc))
         if isinstance(exc,HTTPException): raise
         if isinstance(exc,BudgetExceeded): raise HTTPException(429,'AI daily budget reached; please try later') from None

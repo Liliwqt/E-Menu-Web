@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assistantConversation, assistantProposal, awaitingReply } from './assistantConversation.js';
+import { assistantConversation, assistantProposal, assistantReference, awaitingReply } from './assistantConversation.js';
 
 const tea = { _itemId: 'tea', _category: 'Drinks', productName: 'Mango Tea', _sizeName: 'Medium', unit: 'units' };
 const launch = 'Create a product then add 6 more then make it available';
@@ -30,6 +30,34 @@ function chat(inventory = [tea]) {
   const propose = (text, hints, history = [], prior, options) => assistantProposal(request(text, prior, options), hints, history);
   return { send, propose, calls };
 }
+
+test('complete peso-priced creations go directly to one cancellable preview on the first menu', async () => {
+  for (const text of ['add iced tea to drinks for 75 pesos',
+    'create menu item iced tea in new category drinks at 75 pesos',
+    'use drinks as the new category for iced tea at 75 pesos']) {
+    const { send, calls } = chat([]);
+    const preview = await send(text, null, { categories: [] });
+    assert.ok(preview.state.preview);
+    assert.deepEqual(calls, [['catalog', 'preview', { operation: 'create', categoryId: 'drinks',
+      productName: 'iced tea', price: 75, createCategory: true }]]);
+    await send('Cancel', preview);
+    assert.deepEqual(calls.map(c => c[1]), ['preview', 'cancel']);
+  }
+});
+
+test('only complete, unambiguous creations bypass chat and existing categories are reused', async () => {
+  const { send, calls } = chat([]);
+  const command = 'add iced tea to drinks for ₱75';
+  for (const text of ['add 5 iced tea to drinks for ₱75', 'should I ' + command, command + ' if possible',
+    'add tea and cake to drinks for 75 pesos', 'add tea to drinks for ₱75.001', 'add stock to drinks for ₱75']) {
+    assert.equal(await send(text), null, text);
+  }
+  assert.equal(await send(command, null, { enabled: false }), null);
+  assert.equal(await send(command, null, { inventoryLoaded: false }), null);
+  assert.equal(calls.length, 0);
+  await send(command);
+  assert.deepEqual(calls, [['catalog', 'preview', { operation: 'create', categoryId: 'Drinks', productName: 'iced tea', price: 75 }]]);
+});
 
 test('a guided creation asks for details and carries only the saved identity between domains', async () => {
   const inventory = [];
@@ -127,6 +155,89 @@ test('consent to a suggested category is only a preview; confirm verifies the ca
   assert.equal(calls.length, 2);
 });
 
+test('an explicit category resolves against the live menu without an empty or repeated choice', async () => {
+  for (const categories of [[], ['Drinks']]) {
+    const { propose, calls } = chat([]);
+    const catalogIntent = { ...create, createCategory: !!categories.length };
+    const review = await propose('Add Tea to Drinks for 75', { catalogIntent }, [], null, { categories });
+    assert.equal(review.state.preview?.categoryId, 'Drinks');
+    assert.equal(review.state.preview.createCategory, categories.length ? undefined : true);
+    assert.deepEqual(calls.map(([, action]) => action), ['preview']);
+  }
+});
+
+test('a numbered product or category is not a second price or a source of invented prices', async () => {
+  const { propose, calls } = chat([]);
+  const catalogIntent = { ...create, product: 'Combo 1', category: 'Meals 2' };
+  const run = (text, price = 75) => propose(text, { catalogIntent: { ...catalogIntent, price } }, [], null, { categories: [] });
+  for (const [text, price] of [['Create Combo 1 under Meals 2', 1], ['Create Combo 1 under Meals 2', 2],
+    ['Create Combo 1 under Meals 2 for 75 or 80', 75], ['Create Combo 1 under Meals 2 for -75', 75]]) {
+    assert.ok(!(await run(text, price)).state.preview);
+  }
+  assert.equal((await run('Create Combo 1 under Meals 2 for ₱75')).state.preview?.after.price, 75);
+  assert.deepEqual(calls.map(([, action]) => action), ['preview']);
+});
+
+test('stale numbers, invalid prices and qualified replies cannot complete an item proposal', async () => {
+  const { propose, calls } = chat([]);
+  const options = { categories: [] };
+  const hint = { catalogIntent: { ...create, createCategory: false } };
+  await propose('Add Tea under Drinks', hint, [user('We served 75 customers'), ai('Great!')], null, options);
+  await propose('Yes, but not there', hint, [user('Add Tea at 75'), ai('Create Drinks?')], null, options);
+  for (const text of ['-75', '₱-75', '75%', '75 or -90', '75 to .50']) {
+    await propose(text, hint, [user('Add Tea under Drinks for 75'), ai('What price?')], null, options);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('a clear go-ahead confirms only an already verified review, never a correction or AI question', async () => {
+  for (const [text, hints] of [['Add 6 Mango Tea', { stockIntent: delivery }], ['Create Tea in Drinks for ₱75', { catalogIntent: create }]]) {
+    const { propose, send, calls } = chat([tea]);
+    assert.equal(await send('Yes, go ahead!'), null);
+    const review = () => propose(text, hints, [], null, { categories: [] });
+    const correction = await send('yes, but change it', await review());
+    assert.ok(!correction.saved);
+    const saved = await send('Yes, go ahead!', await review());
+    assert.ok(saved.saved);
+    assert.deepEqual(calls.map(([, action]) => action), ['preview', 'cancel', 'preview', 'confirm']);
+  }
+});
+
+test('an explicit follow-up uses only the live identity from a verified result, never its verb or count', async () => {
+  const { send, propose, calls } = chat();
+  const saved = await send('confirm', await propose('Add 6 Mango Tea', { stockIntent: delivery }));
+  const catalogIntent = { ...create, operation: 'availability', product: 'Mango Tea', createCategory: false, price: null, available: true };
+  const review = await propose('Make it available', { catalogIntent }, [], saved);
+  assert.equal(review.state.preview?.operation, 'availability');
+  const available = await send('confirm', review);
+  const again = await propose('Add 9 more', { stockIntent: { ...delivery, amount: 9 } }, [], available);
+  assert.equal(again.state.preview?.after, 9);
+  assert.deepEqual(calls.map(([, action]) => action), ['preview', 'confirm', 'preview', 'confirm', 'preview']);
+});
+
+test('follow-up context exposes only verified labels, with no stale targets or inferred quantities', async () => {
+  const { send, propose, calls } = chat();
+  const first = await propose('Add 6 Mango Tea', { stockIntent: delivery });
+  const ref = (prior, text = 'Add 8 more', inventory = [tea], branch = 'Main') =>
+    assistantReference(prior.state, text, ['Drinks'], inventory, branch);
+  assert.equal(ref(first), null);
+  const saved = await send('confirm', first);
+  const labels = { product: 'Mango Tea', category: 'Drinks' };
+  assert.deepEqual(ref(saved), labels);
+  assert.deepEqual(ref(saved, 'Change its price to 80'), labels);
+  for (const text of ['hello', '8', 'yes', 'How much more did we sell?', 'add 8 more Coffee', 'add 8 more at Uptown']) {
+    assert.equal(ref(saved, text), null, text);
+  }
+  assert.equal(ref(saved, 'Make it available', [tea], 'Other'), null);
+  assert.equal(ref(saved, 'Make it available', [{ ...tea, _itemId: 'replacement' }]), null);
+  assert.equal(ref(saved, 'Add 8 more', [tea, { ...tea, _sizeName: 'Large' }]), null);
+  for (const patch of [{ amount: 6 }, { product: 'Coffee' }, { size: 'Large' }, { operation: 'remove' }]) {
+    const result = await propose('Add 8 more', { stockIntent: { ...delivery, amount: 8, ...patch } }, [], saved);
+    assert.ok(!result.state.preview);
+  }
+  assert.deepEqual(calls.map(([, action]) => action), ['preview', 'confirm']);
+});
+
 test('stock interpretation uses recent operator facts and local keys only', async () => {
   const { propose, calls, send } = chat();
   const review = await propose('anim na units po', { stockIntent: { ...delivery, itemId:'untrusted' } }, [user('May delivery para sa Mango Tea'), ai('Ilan?')]);
@@ -136,6 +247,9 @@ test('stock interpretation uses recent operator facts and local keys only', asyn
   assert.equal(calls[1][1], 'cancel');
   for (const text of ['add 8 Mango Tea', 'add 6 kg Mango Tea', 'add 6 Large Mango Tea', 'remove 6 Mango Tea', 'add -6 Mango Tea', 'add 6', 'do not add 6 Mango Tea']) {
     assert.ok(!(await propose(text, {stockIntent:delivery})).state.preview, text);
+  }
+  for (const text of ['Add Mango Tea for 6 pesos', 'Add Mango Tea at PHP 6', 'Add Mango Tea at ₱6']) {
+    assert.ok(!(await propose(text, { stockIntent: delivery })).state.preview, text);
   }
   assert.equal(calls.length, 2);
 });

@@ -1,6 +1,6 @@
 import { catalogConversation, catalogItemKey, catalogPrice } from './catalogConversation.js';
+import { confirmsPreview } from './assistantConfirmation.js';
 
-const yes = /^(?:yes(?:,? please)?|confirm|confirm menu change|confirm catalog change|go ahead|oo(?: po)?|opo|sige)[.!]*$/i;
 const no = /^(?:no(?:,? thanks)?|cancel|stop|never ?mind|hindi|wag|huwag|ayaw|dili)[.!]*$/i;
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 const result = (text, state = {}) => ({ text, state });
@@ -69,7 +69,7 @@ export async function assistantCatalog({ text, state = {}, branchLabel, inventor
   }
   text = text.trim();
   if (uncertain) return retry ? save(state, branchLabel, post) : result('Please retry the original save before making another change.', state);
-  if (!proposal && yes.test(text)) {
+  if (!proposal && confirmsPreview(text, 'catalog')) {
     if (preview) return save(state, branchLabel, post);
     return waiting ? result('There’s no menu change to confirm yet. Please finish the details first.', state) : null;
   }

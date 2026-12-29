@@ -120,7 +120,8 @@ class RawResponse:
 
 class LLMClient(Protocol):
     def complete(self, *, model: str, messages: list[dict[str, Any]], response_format: dict[str, Any],
-                 read_tool_specs: list[dict[str, Any]], max_output_tokens: int, temperature: float) -> RawResponse: ...
+                 read_tool_specs: list[dict[str, Any]], max_output_tokens: int, temperature: float,
+                 on_content: Callable[[str], None] | None = None) -> RawResponse: ...
 
 
 @dataclass
@@ -156,7 +157,7 @@ class FakeLLMClient:
     def register_tool_round(self, purpose: str, tool_calls: list[ToolCall], *, input_tokens: int = 500) -> None:
         self._scripts.setdefault(purpose, []).insert(0, RawResponse(tool_calls=tool_calls, input_tokens=input_tokens))
 
-    def complete(self, *, model, messages, response_format, read_tool_specs, max_output_tokens, temperature) -> RawResponse:  # noqa: ANN001
+    def complete(self, *, model, messages, response_format, read_tool_specs, max_output_tokens, temperature, on_content=None) -> RawResponse:  # noqa: ANN001
         purpose = messages[-1].get("purpose", "default") if messages else "default"
         script = self._scripts.get(purpose)
         if not script:
@@ -204,7 +205,7 @@ class OpenAIClient:
         root = (base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").strip().rstrip("/")
         self._client = OpenAI(api_key=key, base_url=root, timeout=timeout, max_retries=max_retries)
 
-    def complete(self, *, model, messages, response_format, read_tool_specs, max_output_tokens, temperature) -> RawResponse:  # noqa: ANN001  # pragma: no cover - network path
+    def complete(self, *, model, messages, response_format, read_tool_specs, max_output_tokens, temperature, on_content=None) -> RawResponse:  # noqa: ANN001  # pragma: no cover - network path
         wire_messages = [{k: v for k, v in m.items() if k != "purpose"} for m in messages]
         kwargs: dict[str, Any] = {"model": model, "messages": wire_messages, "response_format": response_format, "max_completion_tokens": max_output_tokens, "temperature": temperature, "store": False}
         if model == "gpt-6-luna":
@@ -214,6 +215,8 @@ class OpenAIClient:
             kwargs["reasoning_effort"] = "none"
         if read_tool_specs:
             kwargs["tools"] = read_tool_specs
+        if on_content is not None:
+            kwargs.update(stream=True, stream_options={"include_usage": True})
         try:
             completion = self._client.chat.completions.create(**kwargs)
         except Exception as exc:
@@ -221,6 +224,22 @@ class OpenAIClient:
                 raise
             completion = self._client.chat.completions.create(**kwargs)
 
+        if on_content is not None:
+            # Once headers arrive even an interrupted stream is potentially billable.
+            # Fold it into the same completion checks as the ordinary JSON path.
+            from openai.lib.streaming.chat import ChatCompletionStreamState
+
+            state = ChatCompletionStreamState()
+            received = False
+            with completion as stream:
+                for chunk in stream:
+                    received = True
+                    for event in state.handle_chunk(chunk):
+                        if event.type == 'content.delta':
+                            on_content(event.snapshot)
+            if not received:
+                raise InvalidResponse('empty')
+            completion = state.get_final_completion()
         usage = completion.usage
         usage_counts = dict(input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                             output_tokens=getattr(usage, "completion_tokens", 0) or 0)
@@ -296,6 +315,7 @@ class LLMGateway:
         temperature: float,
         output_schema: type[BaseModel],
         correlation_id: str | None = None,
+        on_content: Callable[[str], None] | None = None,
     ) -> tuple[dict[str, Any], int, int]:
         """Request the endpoint's exact schema, without a paid corrective generation."""
         self._budget.ensure_available(agent)
@@ -307,6 +327,7 @@ class LLMGateway:
             response = self._client.complete(
                 model=model, messages=messages, response_format=strict_response_format(output_schema),
                 read_tool_specs=[], max_output_tokens=max_output_tokens, temperature=temperature,
+                **({'on_content': on_content} if on_content is not None else {}),
             )
         except InvalidResponse as exc:
             # A received refusal is still billable provider work, not a network outage.

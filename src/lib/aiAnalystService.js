@@ -4,7 +4,9 @@ import { aiRefusalError, describeAiFailure } from './aiFailure';
 import { readAiErrorDetail } from './aiErrorDetail';
 import { canUseAiMode } from './planFeatures';
 
-export async function generateAIAnalysis(analyticsData, branchId, forceRefresh = false, mode = 'realtime') {
+import { readChatStream } from './aiChatStream.js';
+
+export async function generateAIAnalysis(analyticsData, branchId, forceRefresh = false, mode = 'realtime', onDraft) {
   const scope = aiSession.getScope();
   if (!scope || scope.branchId !== branchId || !canUseAiMode(scope.billing, mode)) throw new DOMException('AI session changed', 'AbortError');
   const chat = mode === 'opschat' || mode === 'simulation';
@@ -12,13 +14,16 @@ export async function generateAIAnalysis(analyticsData, branchId, forceRefresh =
   const question = chat ? String(context.scenario || '').slice(0, 2000) : '';
   const conversation = chat && Array.isArray(context.conversation)
     ? context.conversation.filter(turn => !turn.localOnly).slice(-10).map(turn => ({ role: turn.role === 'user' ? 'user' : 'assistant', text: String(turn.text || '').slice(0, 400) })) : [];
-  const key = JSON.stringify([mode, question, conversation, Boolean(forceRefresh)]);
+  const stream = mode === 'opschat' && typeof onDraft === 'function' && typeof ReadableStream !== 'undefined';
+  const itemReference = mode === 'opschat' && scope.billing?.plan === 'premium' && context.itemReference
+    ? { product: context.itemReference.product, category: context.itemReference.category } : undefined;
+  const key = JSON.stringify([mode, question, conversation, itemReference, Boolean(forceRefresh)]);
   return aiSession.run(key, async ({ scope: active, requestId, signal }) => {
     let response;
     try {
       response = await backendFetch('/api/ai/analysis', {
-        method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ companyId: active.companyId, branchId, mode, requestId, question, conversation, forceRefresh: Boolean(forceRefresh) }),
+        method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: stream ? 'application/x-ndjson' : 'application/json' },
+        body: JSON.stringify({ companyId: active.companyId, branchId, mode, requestId, question, conversation, itemReference, forceRefresh: Boolean(forceRefresh) }),
       });
     } catch (error) {
       if (signal.aborted) throw new DOMException('AI session changed', 'AbortError');
@@ -31,7 +36,9 @@ export async function generateAIAnalysis(analyticsData, branchId, forceRefresh =
       console.error('[AI Analysis] request refused', { status: response.status, requestId, mode });
       throw aiRefusalError(response.status, detail);
     }
-    const data = await response.json();
+    const data = stream && response.headers.get('content-type')?.startsWith('application/x-ndjson')
+      ? await readChatStream(response, requestId, signal, onDraft)
+      : await response.json().catch(() => { throw new Error('The AI response could not be read.'); });
     if (data.mode !== mode || !data.analysis || typeof data.analysis !== 'object') throw new Error('The AI response could not be read.');
     const result = { ...data.analysis, mode, generatedAt: data.generatedAt, fromCache: data.fromCache, contextTruncated: data.contextTruncated };
     // Names are personalized locally and never transmitted to the provider.

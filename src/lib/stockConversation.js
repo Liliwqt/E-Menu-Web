@@ -1,6 +1,8 @@
 // Resolve one turn against the currently visible menu. No balances, paths from
 // chat, or authority to confirm a change are carried by this conversation.
 const MAX_COUNT = 1_000_000;
+// A peso amount is never evidence of a stock count, even if the model says so.
+const MONEY = /[₱$]|\bphp(?:\b|(?=\d))|\b(?:pesos?|piso|presyo|price)\b|\d(?:pesos?|piso|php)\b/i;
 const ADD = /\b(add|added|increase|restock|replenish|received|delivered|arrived|plus|dagdag|dagdagan|idagdag|nadagdag|dumating|natanggap|nakatanggap|dugang|dugangi|idugang|niabot|miabot|nadawat)\b/;
 const REMOVE = /\b(remove|subtract|deduct|reduce|decrease|minus|used|discarded|bawas|bawasi|bawasan|ibawas|binawas|kaltas|kuhaan|kuhai|buhini|ibuhin|buhinan|kuha|kuhaa|nagamit)\b/;
 const SET = /\b(set|reset|gawin|gawing|itakda|himuon|himua|himoang|ihimo|make it|set total|counted)\b/;
@@ -83,7 +85,7 @@ export function stockConversation({ text, inventory, context = null, branchLabel
   const selection = context?.askingProduct && products.filter(row => label(row) === text.trim());
   const chosen = selection?.length === 1 ? selection[0] : null;
   let words = normalize(chosen?.productName ?? text);
-  if (!words || ANALYSIS.test(words) || NEGATED.test(words)) return null;
+  if (!words || MONEY.test(text) || ANALYSIS.test(words) || NEGATED.test(words)) return null;
 
   const branch = normalize(branchLabel || '');
   if (branch && /\b(branch|at|in|sa)\b/.test(words) && contains(words, branch)) {
@@ -197,7 +199,7 @@ export function stockProposal(hint, { inventory, branchLabel }, turns) {
     requestedSize = variant.value || requestedSize;
     requestedUnit = unitKey(measure.value) || requestedUnit;
     if (operation === 'lookup') continue;
-    if (/[-−–+.₱$]\s*\d|\d\s*[,/:×-]\s*\d|[¼½¾%]|\b(half|negative|hundred|thousand)\b/i.test(text) ||
+    if (MONEY.test(text) || /[-−–+.]\s*\d|\d\s*[,/:×-]\s*\d|[¼½¾%]|\b(half|negative|hundred|thousand)\b/i.test(text) ||
         /\b(not|never|don t|dont|cancel|stop|hindi|huwag|wag|ayaw|dili|if|should|kung)\b/.test(words)) return null;
     if ((ADD.test(words) && operation !== 'add') || (REMOVE.test(words) && operation !== 'remove') || (SET.test(words) && operation !== 'set')) return null;
     const counts = words.split(' ').filter(word => /^\d+$/.test(word) || COUNTS.has(word));

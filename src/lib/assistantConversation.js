@@ -1,5 +1,5 @@
-import { catalogProposal } from './catalogConversation.js';
-import { stockProposal } from './stockConversation.js';
+import { catalogConversation, catalogProposal, directCreation } from './catalogConversation.js';
+import { stockConversation, stockProposal } from './stockConversation.js';
 import { assistantCatalog } from './assistantCatalog.js';
 import { assistantOrders } from './assistantOrders.js';
 import { assistantStock } from './assistantStock.js';
@@ -35,6 +35,29 @@ function contextFor(state, domain, inventory, branchLabel) {
     const row = Object.values(inventory ?? {}).find(r => r && JSON.stringify([r._category, r._itemId, r.productName]) === ctx.product);
     if (row) return { branchLabel, categoryId: row._category, itemId: row._itemId, productName: row.productName };
   }
+}
+
+// A completed lookup/save can identify “it” for one new request. Resolve the
+// user's current words against the live item, not a prior size, verb or count.
+function followUp(state, text, categories, inventory, branchLabel) {
+  if (!state?.context || state.context.branchLabel !== branchLabel || awaitingReply(state) || state.uncertain ||
+      !/\b(?:it|its|this|that|more|left|remaining|ito|iyan|niya|siya|kini)\b/i.test(text)) return null;
+  const identity = contextFor(state, 'catalog', inventory, branchLabel);
+  if (!identity?.itemId || !categories?.includes(identity.categoryId)) return null;
+  const input = { text, inventory, categories, branchLabel };
+  const menu = catalogConversation({ ...input, context: identity });
+  const stock = contextFor({ domain: 'catalog', context: identity }, 'stock', inventory, branchLabel);
+  const turn = menu ?? stockConversation({ ...input, context: stock });
+  const row = turn?.request;
+  if (!row || row.itemId !== identity.itemId || row.categoryId !== identity.categoryId || row.productName !== identity.productName) return null;
+  return { domain: menu ? 'catalog' : 'stock', turn };
+}
+
+// Only display labels go to chat. Recompute the resolved operation locally
+// from the current branch when the interpretation comes back.
+export function assistantReference(state, text, categories, inventory, branchLabel) {
+  const row = followUp(state, text, categories, inventory, branchLabel)?.turn.request;
+  return row ? { product: row.productName, category: row.categoryId } : null;
 }
 
 async function operation(options, domain) {
@@ -75,7 +98,11 @@ export async function assistantConversation({ text, state = {}, preferences = {}
       }
     }
   }
-  if (!plan && !awaitingReply(state) && !locked) return null;
+  if (!plan && !awaitingReply(state) && !locked) {
+    if (!options.enabled || !options.inventoryLoaded) return null;
+    const proposal = directCreation({ ...options, text });
+    return proposal ? operation({ ...options, text, state: {}, proposal }, 'catalog') : null;
+  }
   const turn = { ...options, text, state };
   // The module that issued a preview owns every reply to it, including retries.
   // An unfinished question also stays local, even if the answer isn't understood.
@@ -115,7 +142,19 @@ export async function assistantProposal(request, result, conversation = []) {
     return assistantOrders({ ...request, intent: orderIntent, brief: preferences?.brief || brief });
   }
   if (!inventoryLoaded) return reply('The menu is still loading. Please try again in a moment.');
-  const proposal = catalogIntent ? catalogProposal(catalogIntent, request, turns) : stockProposal(stockIntent, request, turns);
+  const prior = followUp(state, text, request.categories, request.inventory, request.branchLabel);
+  let proposal;
+  if (prior) {
+    const row = prior.turn.request;
+    const hint = prior.domain === 'catalog' ? catalogIntent : stockIntent;
+    if (hint && !hint.createCategory && hint.product === row.productName && hint.operation === row.operation &&
+        (hint.category == null || hint.category === row.categoryId) && (hint.size == null || hint.size === row.size) &&
+        (hint.unit == null || hint.unit === row.unit) && ['amount', 'price', 'available'].every(key => (hint[key] ?? null) === (row[key] ?? null))) {
+      proposal = prior.turn;
+    }
+  } else {
+    proposal = catalogIntent ? catalogProposal(catalogIntent, request, turns) : stockProposal(stockIntent, request, turns);
+  }
   if (!proposal) return reply(catalogIntent
     ? 'I couldn’t verify the menu details. Please include the exact name, category and any price in one message.'
     : 'I couldn’t verify the stock details. Please include the item, size and exact quantity in one message.');

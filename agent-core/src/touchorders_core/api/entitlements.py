@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException
 
+from touchorders_core.api.ai_reads import previous_request, read_paths
 from touchorders_core.api.branch_membership import active_branch_role
 from touchorders_core.billing import (
     AI_ALLOWANCE,
@@ -37,22 +38,16 @@ class FirebaseEntitlementService:
     def authorize(self, *, uid: str, company: str, branch: str, mode: str) -> AiGrant:
         if not _ID.fullmatch(company) or not _ID.fullmatch(branch):
             raise HTTPException(400, "Invalid branch or request identifier")
-        if self.db.reference(
-            "lifecycleMaintenance/enabled"
-        ).get() is True or self.db.reference(
-            f"{company}/branches/{branch}/lifecycle/status"
-        ).get() in {
-            "closing",
-            "deleting",
-            "deleted",
-        }:
-            raise HTTPException(403, "Branch closure or maintenance is in progress")
-        lifecycle = (
-            self.db.reference(f"{company}/branches/{branch}/lifecycle").get() or {}
+        base = f"{company}/branches/{branch}"
+        maintenance, lifecycle, profile = read_paths(
+            self.db, "lifecycleMaintenance/enabled", f"{base}/lifecycle", f"{base}/branchProfile"
         )
+        # Check status and billing on the same fresh lifecycle snapshot.
+        lifecycle = lifecycle or {}
+        if maintenance is True or lifecycle.get("status") in {"closing", "deleting", "deleted"}:
+            raise HTTPException(403, "Branch closure or maintenance is in progress")
         if lifecycle.get("billingBlocked") is True:
             raise HTTPException(403, "Branch billing is blocked")
-        profile = self.db.reference(f"{company}/branches/{branch}/branchProfile").get()
         if not isinstance(profile, dict) or not profile:
             raise HTTPException(403, "Branch is unavailable")
 
@@ -63,13 +58,15 @@ class FirebaseEntitlementService:
             raise HTTPException(
                 403, "Branch AI access is restricted to owners and managers"
             )
-        if (
-            self.db.reference(f"{company}/lifecycle/status").get()
-            in {"closing", "deleting", "deleted"}
-            or self.db.reference(f"deletionTombstones/{company}/{branch}").get()
-        ):
+        # Never fetch billing before the canonical membership check succeeds.
+        status, tombstone, entitlement = read_paths(
+            self.db,
+            f"{company}/lifecycle/status",
+            f"deletionTombstones/{company}/{branch}",
+            f"billingEntitlements/{company}/{branch}",
+        )
+        if status in {"closing", "deleting", "deleted"} or tombstone:
             raise HTTPException(403, "Branch access is unavailable")
-        entitlement = self.db.reference(f"billingEntitlements/{company}/{branch}").get()
         now = self.clock()
         if (
             not entitlement
@@ -194,12 +191,7 @@ class FirebaseEntitlementService:
         except (ValueError, TypeError):
             raise HTTPException(400, "Invalid request identifier")
         grant = self.authorize(uid=uid, company=company, branch=branch, mode=mode)
-        if (
-            self.db.reference(f"aiRequests/{company}/{branch}/{request_id}").get()
-            or self.db.reference(
-                f"aiUsage/{company}/{branch}/{grant.period_start}/requests/{request_id}"
-            ).get()
-        ):
+        if previous_request(self.db, grant, request_id):
             raise HTTPException(409, "AI request identifier already used")
         self._control(uid, grant, request_id, True, count_attempt=count_attempt)
         usage = self.db.reference(f"aiUsage/{company}/{branch}/{grant.period_start}")
